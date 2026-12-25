@@ -1,0 +1,106 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { useCart } from "../cart-controls";
+
+type Profile = {
+  full_name: string | null; city: string; address: string | null;
+  diet: string; allergens: string[]; budget: number;
+};
+type Preview = {
+  confirmation_id: string; restaurant_id: string;
+  items: { dish_name: string; quantity: number; unit_price: number; line_total: number }[];
+  total_amount: number; requires_second_confirmation: boolean;
+};
+type Order = { id: string; status: string; eta_minutes: number; total_amount: number };
+const api = process.env.NEXT_PUBLIC_API_URL ?? "";
+
+async function readResponse(response: Response) {
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(typeof data?.detail === "string" ? data.detail : "Something went wrong.");
+  return data;
+}
+
+export default function CheckoutPage() {
+  const { clear } = useCart();
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [city, setCity] = useState("");
+  const [address, setAddress] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [placing, setPlacing] = useState(false);
+  const [error, setError] = useState("");
+  const [order, setOrder] = useState<Order | null>(null);
+
+  useEffect(() => {
+    const token = sessionStorage.getItem("twiggy_access_token");
+    if (!token) { window.location.replace("/login"); return; }
+    const headers = { Authorization: `Bearer ${token}` };
+    Promise.all([
+      fetch(`${api}/api/profile`, { headers, cache: "no-store" }).then(readResponse),
+      fetch(`${api}/api/orders/preview`, { method: "POST", headers }).then(readResponse),
+    ]).then(([savedProfile, savedPreview]) => {
+      setProfile(savedProfile); setCity(savedProfile.city ?? "");
+      setAddress(savedProfile.address ?? ""); setPreview(savedPreview);
+    }).catch((reason: unknown) => {
+      setError(reason instanceof Error ? reason.message : "Unable to load checkout.");
+    }).finally(() => setLoading(false));
+  }, []);
+
+  async function placeOrder() {
+    if (!profile || !preview || !city.trim() || !address.trim() || !confirmed) return;
+    const token = sessionStorage.getItem("twiggy_access_token");
+    if (!token) { window.location.replace("/login"); return; }
+    setPlacing(true); setError("");
+    try {
+      const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+      await readResponse(await fetch(`${api}/api/profile`, {
+        method: "PATCH", headers,
+        body: JSON.stringify({ full_name: profile.full_name, city: city.trim(), address: address.trim(),
+          diet: profile.diet, allergens: profile.allergens, budget: profile.budget }),
+      }));
+      const result = await readResponse(await fetch(`${api}/api/orders`, {
+        method: "POST", headers, body: JSON.stringify({ confirmation_id: preview.confirmation_id }),
+      }));
+      clear();
+      setOrder(result);
+    } catch (reason: unknown) {
+      setError(reason instanceof Error ? reason.message : "Unable to place your order.");
+    } finally { setPlacing(false); }
+  }
+
+  if (loading) return <main className="checkout-page"><div className="checkout-skeleton">Preparing your checkout…</div></main>;
+  if (order) return (
+    <main className="checkout-page"><section className="order-success">
+      <div className="success-mark">✓</div><p className="eyebrow">ORDER CONFIRMED</p>
+      <h1>Your food is on its way.</h1>
+      <p>Order #{order.id.slice(0, 8)} · Estimated delivery in {order.eta_minutes} minutes.</p>
+      <Link className="auth-submit" href="/orders">Track your order</Link>
+    </section></main>
+  );
+
+  return <main className="checkout-page">
+    <nav className="checkout-nav"><Link className="menu-logo" href="/"><span className="brand-mark">T</span>Twiggy</Link><Link className="profile-back" href="/">← Back to restaurants</Link></nav>
+    <div className="checkout-heading"><p className="eyebrow">ALMOST THERE</p><h1>Confirm your order</h1><p>Choose where you would like your food delivered.</p></div>
+    {error && <p className="auth-error" role="alert">{error}</p>}
+    {!preview ? <section className="checkout-card"><h2>Your cart needs attention</h2><p>{error || "Your cart is empty."}</p><Link className="text-button" href="/">Return to restaurants →</Link></section> :
+      <div className="checkout-grid">
+        <section className="checkout-card">
+          <div className="checkout-card-heading"><span className="step">1</span><div><h2>Delivery address</h2><p>We’ll deliver to this address.</p></div></div>
+          <label>City<input value={city} onChange={event => { setCity(event.target.value); setConfirmed(false); }} placeholder="Mumbai" /></label>
+          <label>Address<textarea value={address} onChange={event => { setAddress(event.target.value); setConfirmed(false); }} placeholder="Flat, building, street and landmark" rows={4} /></label>
+          <label className="address-confirm"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} disabled={!city.trim() || !address.trim()} /><span>I confirm this delivery address is correct</span></label>
+        </section>
+        <aside className="checkout-card order-summary">
+          <div className="checkout-card-heading"><span className="step">2</span><div><h2>Order summary</h2><p>{preview.items.length} dish{preview.items.length === 1 ? "" : "es"}</p></div></div>
+          {preview.items.map(item => <div className="summary-line" key={item.dish_name}><span>{item.quantity} × {item.dish_name}</span><strong>₹{item.line_total}</strong></div>)}
+          <div className="summary-total"><strong>Total</strong><strong>₹{preview.total_amount}</strong></div>
+          {preview.requires_second_confirmation && <p className="summary-note">Orders above ₹2,000 require Genie’s additional confirmation flow.</p>}
+          <button className="auth-submit checkout-submit" disabled={placing || preview.requires_second_confirmation || !confirmed || !city.trim() || !address.trim()} onClick={placeOrder}>{placing ? "Placing order…" : "Place order"}</button>
+          <p className="checkout-secure">You’ll only be charged after you confirm.</p>
+        </aside>
+      </div>}
+  </main>;
+}

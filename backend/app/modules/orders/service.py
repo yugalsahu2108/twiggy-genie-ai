@@ -119,6 +119,10 @@ async def place_user_order(
             )
         )
 
+    cart.items.clear()
+    cart.restaurant_id = None
+    cart.version += 1
+
     db.add(
         OrderEvent(
             order_id=order.id,

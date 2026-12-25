@@ -12,6 +12,13 @@ class CancelOrderRequest(BaseModel):
     reason: str | None = None
 
 
+class OrderItemResponse(BaseModel):
+    dish_name: str
+    quantity: int
+    unit_price: int
+    line_total: int
+
+
 class OrderResponse(BaseModel):
     id: UUID
     confirmation_id: UUID
@@ -34,3 +41,5 @@ class TrackOrderResponse(BaseModel):
     updated_at: datetime
     delivered_at: datetime | None
     cancellation_reason: str | None
+    restaurant_id: str | None = None
+    items: list[OrderItemResponse] = []

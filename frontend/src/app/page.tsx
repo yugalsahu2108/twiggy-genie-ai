@@ -79,8 +79,8 @@ export default function HomePage() {
     <main className="shell">
       <nav className="navbar">
         <div className="brand-mark">T</div><span className="brand-name">Twiggy</span>
-        <div className="nav-links"><a className="active" href="#discover">Discover</a><a href="#orders">Orders</a><Link href="/profile">Profile</Link></div>
-        <a className="location-pill" href="#restaurants">{options.city || "All cities"} ⌄</a>
+        <div className="nav-links"><a className="active" href="#discover">Discover</a><Link href="/orders">Orders</Link><Link href="/profile">Profile</Link></div>
+        <a className="location-pill" href="#restaurants">{options.city || "All cities"}<span aria-hidden="true">⌄</span></a>
         {loggedIn ? <button className="login-button" type="button" onClick={logout}>Log out</button> : <Link className="login-button" href="/login">Log in</Link>}
         <CartButton />
       </nav>

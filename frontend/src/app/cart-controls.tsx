@@ -19,8 +19,15 @@ type State = {
   error: string;
   target: string;
   request: (edit?: Edit) => Promise<void>;
+  clear: () => void;
 };
 const CartContext = createContext<State | null>(null);
+
+export function useCart() {
+  const context = useContext(CartContext);
+  if (!context) throw new Error("useCart must be used inside CartProvider");
+  return context;
+}
 
 function preview(cart: Cart, { line, restaurant }: Edit): Cart {
   const items = cart.items.slice();
@@ -90,6 +97,15 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const queue = useRef<Edit[]>([]);
   const active = useRef<AbortController | null>(null);
 
+  function clear() {
+    active.current?.abort();
+    queue.current = [];
+    confirmed.current = null;
+    setCart({ restaurant_id: null, items: [], subtotal: 0, item_count: 0 });
+    setPending("");
+    setError("");
+  }
+
   async function request(edit?: Edit) {
     const token = sessionStorage.getItem("twiggy_access_token");
     if (!token) {
@@ -144,7 +160,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  return <CartContext.Provider value={{ cart, pending, error, target, request }}>
+  return <CartContext.Provider value={{ cart, pending, error, target, request, clear }}>
     {children}
   </CartContext.Provider>;
 }
@@ -196,6 +212,7 @@ export function CartButton() {
       {cart?.items.map(item => <CartLine key={item.dish_id} item={item} removable />)}
       {cart && (cart.item_count ? <div className="cart-line"><b>Subtotal</b><b>₹{cart.subtotal}</b></div>
         : <p>Your cart is empty.</p>)}
+      {cart?.item_count ? <Link className="cart-checkout" href="/checkout">Checkout →</Link> : null}
       {error && <button className="text-button" disabled={!!pending} onClick={() => request()}>Refresh cart</button>}
     </dialog>
   </>;
@@ -217,6 +234,7 @@ export function Basket({ restaurant }: { restaurant: string }) {
       <>
         {cart.items.map(item => <CartLine key={item.dish_id} item={item} />)}
         <div className="cart-line" aria-live="polite"><strong>Subtotal</strong><strong>₹{cart.subtotal}</strong></div>
+        <Link className="cart-checkout" href="/checkout">Checkout →</Link>
       </> : !error && <p>Choose a dish to start your order.</p>}
     {error && <><p role="alert">{error}</p>
       <button className="text-button" disabled={!!pending} onClick={() => request()}>Refresh cart</button></>}
@@ -235,8 +253,9 @@ export function AddDish({ id, name, restaurant, price }: { id: string; name: str
         onClick={() => request({ restaurant, line: {
           dish_id: id, dish_name: name, unit_price: price, quantity: 1, line_total: price,
         } })}>+ Add</button>}
-    {target === id && error && <p role="alert" className="auth-error">{error}
-      {/diet|allerg|budget/i.test(error) && <> <Link href="/profile">Profile</Link></>}
+    {target === id && error && <p role="alert" aria-live="polite" className="dish-warning">
+      <span>{/diet/i.test(error) ? "Not compatible with your saved diet." : error}</span>
+      {/diet|allerg|budget/i.test(error) && <Link href="/profile">Update profile</Link>}
     </p>}
   </>;
 }

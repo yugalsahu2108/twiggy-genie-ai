@@ -1,0 +1,70 @@
+@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap");
+
+:root {
+  --ink: #1e241f;
+  --muted: #727871;
+  --green: #145c45;
+  --mint: #e9f3ed;
+  --cream: #faf9f4;
+  --line: #e4e7df;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--cream); color: var(--ink); font-family: "DM Sans", sans-serif; }
+button, input { font: inherit; }
+button { cursor: pointer; }
+.shell { max-width: 1180px; margin: 0 auto; padding: 0 28px 64px; }
+.navbar { height: 82px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--line); }
+.brand-mark { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; color: white; background: var(--green); font-weight: 700; }
+.brand-name { font-size: 21px; font-weight: 700; letter-spacing: -.6px; }
+.nav-links { display: flex; gap: 28px; margin-left: 70px; }
+.nav-links a { color: var(--muted); text-decoration: none; font-size: 14px; }
+.nav-links a.active { color: var(--ink); font-weight: 700; }
+.location-pill { margin-left: auto; border-left: 1px solid var(--line); padding-left: 22px; color: var(--muted); font-size: 13px; }
+.location-pill span { color: #e07c3d; font-size: 11px; margin-right: 7px; }
+.location-pill b { color: var(--ink); margin-left: 7px; }
+.cart-button { border: 1px solid var(--line); background: white; border-radius: 999px; padding: 10px 16px; color: var(--ink); margin-left: 17px; }
+.cart-button span { display: inline-grid; place-items: center; margin-left: 5px; width: 19px; height: 19px; background: var(--green); color: white; border-radius: 50%; font-size: 11px; }
+.hero { display: grid; grid-template-columns: 1.4fr .8fr; gap: 70px; padding: 78px 0 86px; align-items: center; }
+.eyebrow { color: #b36f3f; font-weight: 700; letter-spacing: 1.6px; font-size: 11px; margin: 0 0 14px; }
+h1, h2, h3, p { margin-top: 0; }
+h1 { font-family: "Playfair Display", serif; font-size: clamp(44px, 6vw, 72px); line-height: 1.03; letter-spacing: -2.5px; max-width: 620px; margin-bottom: 22px; }
+h2 { font-family: "Playfair Display", serif; font-size: 31px; letter-spacing: -.8px; margin-bottom: 8px; }
+.hero-description { color: var(--muted); line-height: 1.7; max-width: 510px; }
+.search-box { display: flex; align-items: center; gap: 12px; background: white; border: 1px solid var(--line); border-radius: 14px; padding: 7px 8px 7px 16px; margin-top: 30px; max-width: 570px; box-shadow: 0 8px 28px #24392c0b; }
+.search-box span { color: var(--muted); font-size: 25px; }
+.search-box input { border: 0; outline: 0; flex: 1; min-width: 0; color: var(--ink); }
+.search-box button, .genie-button { border: 0; border-radius: 10px; padding: 12px 18px; color: white; background: var(--green); font-weight: 600; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.filters button { border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); padding: 8px 13px; font-size: 12px; }
+.category-strip { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; padding: 4px 0 80px; }
+.category-card { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); background: white; border-radius: 14px; padding: 13px 14px; color: var(--ink); text-align: left; transition: transform .2s, border-color .2s, box-shadow .2s; }
+.category-card:hover { transform: translateY(-3px); border-color: #b6d4c2; box-shadow: 0 10px 25px #173c2a12; }
+.category-icon { font-size: 24px; }
+.genie-card { background: var(--mint); border-radius: 28px; padding: 34px; min-height: 310px; position: relative; overflow: hidden; }
+.genie-card::after { content: ""; position: absolute; width: 160px; height: 160px; border-radius: 50%; background: #cfe7d9; right: -50px; bottom: -55px; }
+.genie-orb { width: 48px; height: 48px; display: grid; place-items: center; background: var(--green); color: white; border-radius: 50%; font-size: 24px; margin-bottom: 32px; }
+.genie-card h2 { max-width: 230px; }
+.genie-card p:not(.eyebrow) { color: #5f7569; line-height: 1.6; font-size: 14px; }
+.genie-button { margin-top: 12px; position: relative; z-index: 1; }
+.genie-button span { margin-left: 28px; }
+.section-heading { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 22px; }
+.text-button { border: 0; background: transparent; color: var(--green); font-weight: 600; }
+.restaurant-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+.restaurant-card { overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: white; }
+.restaurant-image { height: 170px; display: flex; align-items: end; padding: 14px; background: linear-gradient(135deg, #d8a67c, #e7d0a7); }
+.image-2 { background: linear-gradient(135deg, #a8c9a3, #e8d7a5); }
+.image-3 { background: linear-gradient(135deg, #d78669, #e9b983); }
+.restaurant-image { position: relative; justify-content: space-between; }
+.restaurant-image span { background: white; padding: 5px 9px; border-radius: 999px; font-size: 12px; }
+.restaurant-rating { align-self: flex-end; }
+.delivery-badge { align-self: flex-start; background: var(--green) !important; color: white; font-weight: 600; }
+.restaurant-info { padding: 17px; }
+.restaurant-info h3 { margin-bottom: 6px; font-size: 17px; }
+.restaurant-info p, .restaurant-info small { color: var(--muted); font-size: 13px; }
+.restaurant-info p { margin-bottom: 9px; }
+.floating-genie { position: fixed; right: 28px; bottom: 28px; z-index: 10; border: 0; border-radius: 999px; padding: 14px 20px 14px 15px; color: white; background: var(--green); box-shadow: 0 12px 30px #145c4545; font-weight: 700; }
+.floating-genie span { display: inline-grid; place-items: center; width: 28px; height: 28px; margin-right: 8px; border-radius: 50%; background: #e2f2e8; color: var(--green); }
+@media (max-width: 900px) { .category-strip { grid-template-columns: repeat(3, 1fr); padding-bottom: 54px; } .location-pill { display: none; } }
+@media (max-width: 760px) { .shell { padding: 0 18px 40px; } .nav-links { display: none; } .hero { grid-template-columns: 1fr; gap: 28px; padding: 48px 0 60px; } .restaurant-grid { grid-template-columns: 1fr; } h1 { font-size: 48px; } .category-strip { grid-template-columns: repeat(2, 1fr); } .floating-genie { right: 16px; bottom: 16px; } }

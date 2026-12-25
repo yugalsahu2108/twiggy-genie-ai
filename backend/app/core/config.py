@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import HttpUrl,SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -19,6 +19,11 @@ class Setting(BaseSettings):
     DB_NAME: str
     DB_USER: str
     DB_PASSWORD: SecretStr
+
+
+     # Supabase Authentication
+    SUPABASE_URL: HttpUrl
+    SUPABASE_PUBLISHABLE_KEY: SecretStr
 
 
     model_config = SettingsConfigDict(

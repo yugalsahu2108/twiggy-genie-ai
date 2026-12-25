@@ -3,6 +3,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.modules.confirmation.models import OrderConfirmation
 from app.modules.orders.models import Order
@@ -32,7 +33,9 @@ async def get_order_for_user(
     user_id: UUID,
 ) -> Order | None:
     result = await db.execute(
-        select(Order).where(
+        select(Order)
+        .options(selectinload(Order.events))
+        .where(
             Order.id == order_id,
             Order.user_id == user_id,
         )

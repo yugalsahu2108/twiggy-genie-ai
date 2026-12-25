@@ -7,7 +7,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.cart.repository import get_cart, get_user_profile
-from app.modules.confirmation.repository import get_active_confirmation
+
+from app.modules.orders.repository import get_order_for_user
+from app.modules.orders.schemas import TrackOrderResponse
+
 from app.modules.orders.models import Order, OrderEvent, OrderItem
 from app.modules.orders.repository import get_confirmation_for_user
 from app.modules.orders.schemas import (
@@ -139,4 +142,37 @@ async def place_user_order(
         delivery_address=order.delivery_address,
         eta_minutes=order.eta_minutes,
         placed_at=order.placed_at,
+    )
+
+
+
+
+async def track_user_order(
+    db: AsyncSession,
+    user_id: UUID,
+    order_id: UUID,
+) -> TrackOrderResponse:
+    order = await get_order_for_user(
+        db=db,
+        order_id=order_id,
+        user_id=user_id,
+    )
+
+    if order is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found.",
+        )
+
+    return TrackOrderResponse(
+        id=order.id,
+        status=order.status,
+        total_amount=order.total_amount,
+        eta_minutes=order.eta_minutes,
+        delivery_city=order.delivery_city,
+        delivery_address=order.delivery_address,
+        placed_at=order.placed_at,
+        updated_at=order.updated_at,
+        delivered_at=order.delivered_at,
+        cancellation_reason=order.cancellation_reason,
     )

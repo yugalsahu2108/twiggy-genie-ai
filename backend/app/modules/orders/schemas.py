@@ -18,3 +18,15 @@ class OrderResponse(BaseModel):
     delivery_address: str | None
     eta_minutes: int
     placed_at: datetime
+
+class TrackOrderResponse(BaseModel):
+    id: UUID
+    status: str
+    total_amount: int
+    eta_minutes: int
+    delivery_city: str
+    delivery_address: str | None
+    placed_at: datetime
+    updated_at: datetime
+    delivered_at: datetime | None
+    cancellation_reason: str | None

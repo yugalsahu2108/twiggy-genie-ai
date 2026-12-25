@@ -8,8 +8,12 @@ from app.db.database import get_db
 from app.modules.orders.schemas import (
     OrderResponse,
     PlaceOrderRequest,
+    TrackOrderResponse,
 )
-from app.modules.orders.service import place_user_order
+from app.modules.orders.service import (
+    place_user_order,
+    track_user_order,
+)
 
 
 router = APIRouter(
@@ -31,4 +35,20 @@ async def place_order(
         db=db,
         user_id=UUID(str(user.id)),
         payload=payload,
+    )
+
+
+@router.get(
+    "/{order_id}",
+    response_model=TrackOrderResponse,
+)
+async def track_order(
+    order_id: UUID,
+    user=Depends(get_current_app_user),
+    db: AsyncSession = Depends(get_db),
+) -> TrackOrderResponse:
+    return await track_user_order(
+        db=db,
+        user_id=UUID(str(user.id)),
+        order_id=order_id,
     )

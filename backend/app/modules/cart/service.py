@@ -184,6 +184,55 @@ async def update_cart_item(
             detail="Cart item not found.",
         )
 
+    dish = await get_dish(db, dish_id)
+    profile = await get_user_profile(db, user_id)
+
+    if dish is None or profile is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Dish or user profile not found.",
+        )
+
+    if not is_diet_compatible(
+        dish_veg_type=dish.veg_type,
+        dish_jain_friendly=dish.jain_friendly,
+        user_diet=profile.diet,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Dish does not match the user's diet.",
+        )
+
+    conflicts = find_allergen_conflicts(
+        dish_allergens=dish.allergens,
+        user_allergens=profile.allergens,
+    )
+
+    if conflicts:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "message": "Dish contains an allergen from the user's profile.",
+                "allergens": conflicts,
+            },
+        )
+
+    subtotal_without_item = sum(
+        cart_item.quantity * cart_item.dish.price
+        for cart_item in cart.items
+        if cart_item.dish_id != dish_id
+    )
+
+    if requires_budget_confirmation(
+        current_subtotal=subtotal_without_item,
+        additional_amount=dish.price * payload.quantity,
+        user_budget=profile.budget,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cart total requires budget confirmation.",
+        )
+
     item.quantity = payload.quantity
     cart.version += 1
 

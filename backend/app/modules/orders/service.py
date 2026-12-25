@@ -10,6 +10,7 @@ from app.modules.cart.repository import get_cart, get_user_profile
 
 from app.modules.orders.repository import get_order_for_user
 from app.modules.orders.schemas import TrackOrderResponse
+from app.modules.orders.schemas import CancelOrderRequest
 
 from app.modules.orders.models import Order, OrderEvent, OrderItem
 from app.modules.orders.repository import get_confirmation_for_user
@@ -163,6 +164,74 @@ async def track_user_order(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Order not found.",
         )
+
+    return TrackOrderResponse(
+        id=order.id,
+        status=order.status,
+        total_amount=order.total_amount,
+        eta_minutes=order.eta_minutes,
+        delivery_city=order.delivery_city,
+        delivery_address=order.delivery_address,
+        placed_at=order.placed_at,
+        updated_at=order.updated_at,
+        delivered_at=order.delivered_at,
+        cancellation_reason=order.cancellation_reason,
+    )
+
+
+async def cancel_user_order(
+    db: AsyncSession,
+    user_id: UUID,
+    order_id: UUID,
+    payload: CancelOrderRequest,
+) -> TrackOrderResponse:
+    order = await get_order_for_user(
+        db=db,
+        order_id=order_id,
+        user_id=user_id,
+    )
+
+    if order is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found.",
+        )
+
+    if order.status == "CANCELLED":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Order is already cancelled.",
+        )
+
+    if order.status not in {"PLACED", "ACCEPTED", "PREPARING"}:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Order can no longer be cancelled.",
+        )
+
+    latest_sequence_result = await db.execute(
+        select(OrderEvent.sequence_number)
+        .where(OrderEvent.order_id == order.id)
+        .order_by(OrderEvent.sequence_number.desc())
+        .limit(1)
+    )
+    latest_sequence = latest_sequence_result.scalar_one_or_none() or 0
+
+    order.status = "CANCELLED"
+    order.cancellation_reason = payload.reason or "Cancelled by user."
+    order.cancelled_at = func.now()
+
+    db.add(
+        OrderEvent(
+            order_id=order.id,
+            sequence_number=latest_sequence + 1,
+            status="CANCELLED",
+            message=order.cancellation_reason,
+        )
+    )
+
+    await db.commit()
+    await db.refresh(order)
 
     return TrackOrderResponse(
         id=order.id,

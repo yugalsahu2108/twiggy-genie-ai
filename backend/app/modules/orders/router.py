@@ -6,11 +6,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import get_current_app_user
 from app.db.database import get_db
 from app.modules.orders.schemas import (
+    CancelOrderRequest,
     OrderResponse,
     PlaceOrderRequest,
     TrackOrderResponse,
 )
 from app.modules.orders.service import (
+    cancel_user_order,
     place_user_order,
     track_user_order,
 )
@@ -94,4 +96,22 @@ async def advance_order(
         updated_at=order.updated_at,
         delivered_at=order.delivered_at,
         cancellation_reason=order.cancellation_reason,
+    )
+
+
+@router.post(
+    "/{order_id}/cancel",
+    response_model=TrackOrderResponse,
+)
+async def cancel_order(
+    order_id: UUID,
+    payload: CancelOrderRequest | None = None,
+    user=Depends(get_current_app_user),
+    db: AsyncSession = Depends(get_db),
+) -> TrackOrderResponse:
+    return await cancel_user_order(
+        db=db,
+        user_id=UUID(str(user.id)),
+        order_id=order_id,
+        payload=payload or CancelOrderRequest(),
     )

@@ -8,6 +8,10 @@ class PlaceOrderRequest(BaseModel):
     confirmation_id: UUID
 
 
+class CancelOrderRequest(BaseModel):
+    reason: str | None = None
+
+
 class OrderResponse(BaseModel):
     id: UUID
     confirmation_id: UUID

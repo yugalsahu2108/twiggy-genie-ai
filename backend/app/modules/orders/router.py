@@ -14,6 +14,8 @@ from app.modules.orders.service import (
     place_user_order,
     track_user_order,
 )
+from app.modules.orders.repository import get_order_for_user
+from app.simulator.order_simulator import advance_order_status
 
 
 router = APIRouter(
@@ -51,4 +53,45 @@ async def track_order(
         db=db,
         user_id=UUID(str(user.id)),
         order_id=order_id,
+    )
+
+
+@router.post(
+    "/{order_id}/advance",
+    response_model=TrackOrderResponse,
+)
+async def advance_order(
+    order_id: UUID,
+    user=Depends(get_current_app_user),
+    db: AsyncSession = Depends(get_db),
+) -> TrackOrderResponse:
+    """Advance a user's order by one simulator lifecycle state."""
+    app_user_id = UUID(str(user.id))
+    order = await get_order_for_user(
+        db=db,
+        order_id=order_id,
+        user_id=app_user_id,
+    )
+
+    if order is None:
+        from fastapi import HTTPException, status
+
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found.",
+        )
+
+    order = await advance_order_status(db, order)
+
+    return TrackOrderResponse(
+        id=order.id,
+        status=order.status,
+        total_amount=order.total_amount,
+        eta_minutes=order.eta_minutes,
+        delivery_city=order.delivery_city,
+        delivery_address=order.delivery_address,
+        placed_at=order.placed_at,
+        updated_at=order.updated_at,
+        delivered_at=order.delivered_at,
+        cancellation_reason=order.cancellation_reason,
     )

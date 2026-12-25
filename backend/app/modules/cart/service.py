@@ -9,7 +9,6 @@ from app.guardrails.diet import is_diet_compatible
 from app.modules.cart.models import CartItem
 from app.modules.cart.repository import (
     get_cart,
-    get_cart_item,
     get_dish,
     get_or_create_cart,
     get_user_profile,
@@ -61,7 +60,6 @@ async def view_user_cart(
     if cart is None:
         cart = await get_or_create_cart(db, user_id)
         await db.commit()
-        cart = await get_cart(db, user_id)
 
     return build_cart_response(cart)
 
@@ -141,13 +139,13 @@ async def add_item_to_cart(
 
     cart.restaurant_id = dish.restaurant_id
 
-    item = await get_cart_item(db, cart.id, dish.id)
+    item = next((line for line in cart.items if line.dish_id == dish.id), None)
 
     if item is None:
-        db.add(
+        cart.items.append(
             CartItem(
-                cart_id=cart.id,
                 dish_id=dish.id,
+                dish=dish,
                 quantity=payload.quantity,
             )
         )
@@ -158,8 +156,7 @@ async def add_item_to_cart(
 
     await db.commit()
 
-    refreshed_cart = await get_cart(db, user_id)
-    return build_cart_response(refreshed_cart)
+    return build_cart_response(cart)
 
 
 async def update_cart_item(
@@ -176,7 +173,7 @@ async def update_cart_item(
             detail="Cart not found.",
         )
 
-    item = await get_cart_item(db, cart.id, dish_id)
+    item = next((line for line in cart.items if line.dish_id == dish_id), None)
 
     if item is None:
         raise HTTPException(
@@ -184,7 +181,7 @@ async def update_cart_item(
             detail="Cart item not found.",
         )
 
-    dish = await get_dish(db, dish_id)
+    dish = item.dish
     profile = await get_user_profile(db, user_id)
 
     if dish is None or profile is None:
@@ -238,5 +235,27 @@ async def update_cart_item(
 
     await db.commit()
 
-    refreshed_cart = await get_cart(db, user_id)
-    return build_cart_response(refreshed_cart)
+    return build_cart_response(cart)
+
+
+async def remove_cart_item(
+    db: AsyncSession,
+    user_id: UUID,
+    dish_id: str,
+) -> CartResponse:
+    cart = await get_cart(db, user_id)
+    if cart is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cart not found.")
+
+    item = next((line for line in cart.items if line.dish_id == dish_id), None)
+    if item is None:
+        # Repeated removals should reconcile the client with the current cart.
+        return build_cart_response(cart)
+
+    # delete-orphan persists the removal and keeps the loaded collection in sync.
+    cart.items.remove(item)
+    cart.version += 1
+    if not cart.items:
+        cart.restaurant_id = None
+    await db.commit()
+    return build_cart_response(cart)

@@ -11,6 +11,7 @@ from app.utils.eta import estimate_eta_minutes
 async def search_restaurants(
     db: AsyncSession,
     *,
+    q: str | None = None,
     city: str | None = None,
     cuisine: str | None = None,
     diet: str | None = None,
@@ -25,14 +26,15 @@ async def search_restaurants(
 ) -> RestaurantSearchResponse:
     rows = await find_restaurants(
         db,
+        q=q,
         city=city,
         cuisine=cuisine,
         diet=diet,
         max_price=max_price,
         price_band=price_band,
         min_rating=min_rating,
-        limit=limit,
-        offset=offset,
+        limit=limit if max_eta is None else None,
+        offset=offset if max_eta is None else 0,
     )
 
     restaurants = []
@@ -63,6 +65,9 @@ async def search_restaurants(
                 estimated_eta_minutes=estimated_eta,
             )
         )
+
+    if max_eta is not None:
+        restaurants = restaurants[offset:offset + limit]
 
     return RestaurantSearchResponse(
         restaurants=restaurants,

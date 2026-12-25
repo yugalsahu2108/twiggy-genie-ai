@@ -17,6 +17,7 @@ router = APIRouter(
     response_model=RestaurantSearchResponse,
 )
 async def search_restaurant_catalog(
+    q: str | None = Query(default=None, max_length=150),
     city: str | None = Query(default=None),
     cuisine: str | None = Query(default=None),
     diet: str | None = Query(
@@ -35,6 +36,7 @@ async def search_restaurant_catalog(
 ) -> RestaurantSearchResponse:
     return await search_restaurants(
         db=db,
+        q=q,
         city=city,
         cuisine=cuisine,
         diet=diet,

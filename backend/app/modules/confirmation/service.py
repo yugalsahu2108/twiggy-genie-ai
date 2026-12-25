@@ -12,6 +12,7 @@ from app.modules.confirmation.schemas import (
     SecondConfirmationResponse,
 )
 from app.modules.confirmation.repository import get_active_confirmation
+from app.utils.pricing import calculate_order_totals
 
 
 async def preview_user_order(
@@ -33,11 +34,11 @@ async def preview_user_order(
         )
 
     items = []
-    total_amount = 0
+    subtotal = 0
 
     for item in cart.items:
         line_total = item.quantity * item.dish.price
-        total_amount += line_total
+        subtotal += line_total
 
         items.append(
             OrderPreviewItem(
@@ -49,13 +50,17 @@ async def preview_user_order(
             )
         )
 
+    totals = calculate_order_totals(subtotal)
     snapshot = {
         "restaurant_id": cart.restaurant_id,
         "items": [
             item.model_dump()
             for item in items
         ],
-        "total_amount": total_amount,
+        "total_amount": totals.total,
+        "subtotal": totals.subtotal,
+        "tax_amount": totals.tax_amount,
+        "delivery_fee": totals.delivery_fee,
     }
 
     confirmation = await create_confirmation(
@@ -63,7 +68,7 @@ async def preview_user_order(
         user_id=user_id,
         cart_id=cart.id,
         cart_version=cart.version,
-        total_amount=total_amount,
+        total_amount=totals.total,
         preview_snapshot=snapshot,
     )
 
@@ -74,9 +79,12 @@ async def preview_user_order(
         cart_id=cart.id,
         restaurant_id=cart.restaurant_id,
         items=items,
-        total_amount=total_amount,
+        subtotal=totals.subtotal,
+        tax_amount=totals.tax_amount,
+        delivery_fee=totals.delivery_fee,
+        total_amount=totals.total,
         expires_at=confirmation.expires_at,
-        requires_second_confirmation=total_amount > 2000,
+        requires_second_confirmation=totals.total > 2000,
     )
 
 

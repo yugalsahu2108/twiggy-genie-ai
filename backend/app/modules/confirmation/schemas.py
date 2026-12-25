@@ -17,6 +17,9 @@ class OrderPreviewResponse(BaseModel):
     cart_id: UUID
     restaurant_id: str
     items: list[OrderPreviewItem]
+    subtotal: int
+    tax_amount: int
+    delivery_fee: int
     total_amount: int
     expires_at: datetime
     requires_second_confirmation: bool

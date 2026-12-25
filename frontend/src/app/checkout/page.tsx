@@ -11,6 +11,7 @@ type Profile = {
 type Preview = {
   confirmation_id: string; restaurant_id: string;
   items: { dish_name: string; quantity: number; unit_price: number; line_total: number }[];
+  subtotal: number; tax_amount: number; delivery_fee: number;
   total_amount: number; requires_second_confirmation: boolean;
 };
 type SecondConfirmation = { second_confirmation_id: string };
@@ -121,6 +122,9 @@ export default function CheckoutPage() {
         <aside className="checkout-card order-summary">
           <div className="checkout-card-heading"><span className="step">2</span><div><h2>Order summary</h2><p>{preview.items.length} dish{preview.items.length === 1 ? "" : "es"}</p></div></div>
           {preview.items.map(item => <div className="summary-line" key={item.dish_name}><span>{item.quantity} × {item.dish_name}</span><strong>₹{item.line_total}</strong></div>)}
+          <div className="summary-line"><span>Subtotal</span><strong>₹{preview.subtotal}</strong></div>
+          <div className="summary-line"><span>Taxes (5%)</span><strong>₹{preview.tax_amount}</strong></div>
+          <div className="summary-line"><span>Delivery fee</span><strong>{preview.delivery_fee ? `₹${preview.delivery_fee}` : "Free"}</strong></div>
           <div className="summary-total"><strong>Total</strong><strong>₹{preview.total_amount}</strong></div>
           {preview.requires_second_confirmation && <>
             <p className="summary-note">Orders above ₹2,000 need one extra confirmation before placing.</p>

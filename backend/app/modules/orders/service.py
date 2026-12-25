@@ -19,6 +19,8 @@ from app.modules.orders.schemas import (
     PlaceOrderRequest,
 )
 from app.modules.restaurants.models import Restaurant
+from app.utils.pricing import calculate_order_totals
+from app.utils.eta import estimate_eta_minutes
 
 
 async def place_user_order(
@@ -95,15 +97,23 @@ async def place_user_order(
             detail="User profile not found.",
         )
 
-    total_amount = sum(
+    subtotal = sum(
         item.quantity * item.dish.price
         for item in cart.items
     )
+    total_amount = calculate_order_totals(subtotal).total
 
-    eta_minutes = max(
+    prep_minutes = max(
         item.dish.prep_minutes
         for item in cart.items
-    ) + 15
+    )
+    eta_minutes = estimate_eta_minutes(
+        prep_minutes=prep_minutes,
+        restaurant_latitude=restaurant.lat,
+        restaurant_longitude=restaurant.lng,
+        customer_latitude=profile.latitude,
+        customer_longitude=profile.longitude,
+    )
 
     order = Order(
         user_id=user_id,

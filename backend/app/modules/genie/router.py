@@ -1,0 +1,79 @@
+import re
+
+from fastapi import APIRouter, Depends
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.database import get_db
+from app.modules.dishes.repository import find_restaurant_menu
+from app.modules.genie.schemas import GenieFeaturedDish, GenieRestaurantResult, GenieSearchRequest, GenieSearchResponse
+from app.modules.restaurants.service import search_restaurants
+
+
+router = APIRouter(prefix="/api/genie", tags=["Genie"])
+
+CUISINES = ("south indian", "north indian", "street food", "seafood", "chinese", "healthy", "desserts", "biryani")
+CITIES = ("bengaluru", "bangalore", "mumbai", "delhi", "hyderabad", "chennai", "pune")
+
+
+def parse_prompt(prompt: str) -> tuple[dict[str, str | int], str]:
+    text = prompt.strip().lower()
+    filters: dict[str, str | int] = {}
+    budget = re.search(r"(?:under|below|less than|within)\s*₹?\s*(\d+)", text)
+    if budget:
+        filters["max_price"] = int(budget.group(1))
+    eta = re.search(r"(?:ready|delivery|in)\s*(?:under|within)?\s*(\d+)\s*(?:min|minute)", text)
+    if eta:
+        filters["max_eta"] = int(eta.group(1))
+    if any(word in text for word in ("vegetarian", "veg", "vegan")):
+        filters["diet"] = "veg"
+    elif "jain" in text:
+        filters["diet"] = "jain"
+    elif "egg" in text:
+        filters["diet"] = "eggetarian"
+    elif any(word in text for word in ("chicken", "mutton", "non veg", "non-veg")):
+        filters["diet"] = "nonveg"
+    for cuisine in CUISINES:
+        if cuisine in text:
+            filters["cuisine"] = cuisine
+            break
+    for city in CITIES:
+        if city in text:
+            filters["city"] = "Bengaluru" if city == "bangalore" else city.title()
+            break
+    query = re.sub(r"(?:under|below|less than|within)\s*₹?\s*\d+", "", text)
+    query = re.sub(r"(?:ready|delivery|in)\s*(?:under|within)?\s*\d+\s*(?:min|minute)s?", "", query)
+    query = re.sub(r"\b(vegetarian|vegan|veg|jain|eggetarian|non\s*-?veg|chicken|mutton)\b", "", query)
+    for term in (*CUISINES, *CITIES):
+        query = query.replace(term, "")
+    query = re.sub(r"\b(find|show|me|something|food|restaurant|restaurants|please|i|want|under|with|no|peanuts|dairy)\b", "", query)
+    return filters, " ".join(query.split())
+
+
+@router.post("/search", response_model=GenieSearchResponse)
+async def genie_search(payload: GenieSearchRequest, db: AsyncSession = Depends(get_db)) -> GenieSearchResponse:
+    filters, query = parse_prompt(payload.prompt)
+    result = await search_restaurants(
+        db=db,
+        q=query or None,
+        city=filters.get("city"),
+        cuisine=filters.get("cuisine"),
+        diet=filters.get("diet"),
+        max_price=filters.get("max_price"),
+        max_eta=filters.get("max_eta"),
+        latitude=payload.latitude,
+        longitude=payload.longitude,
+        limit=6,
+    )
+    recommendations = []
+    for restaurant in result.restaurants:
+        _, dishes = await find_restaurant_menu(db, restaurant.id)
+        featured = dishes[0] if dishes else None
+        recommendations.append(GenieRestaurantResult(
+            **restaurant.model_dump(),
+            featured_dish=GenieFeaturedDish(id=featured.id, name=featured.name, price=featured.price) if featured else None,
+        ))
+    if recommendations:
+        reply = f"I found {len(recommendations)} places that fit your request."
+    else:
+        reply = "I could not find an exact match. Try a wider budget, city, or cuisine."
+    return GenieSearchResponse(reply=reply, filters=filters, restaurants=recommendations)

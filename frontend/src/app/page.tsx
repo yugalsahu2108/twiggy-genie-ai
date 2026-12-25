@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { CartButton } from "./cart-controls";
+import GenieChat from "./genie-chat";
 
 const cuisines = ["Biryani", "South Indian", "North Indian", "Chinese", "Healthy", "Desserts", "Seafood", "Street Food"];
 const cities = ["Bengaluru", "Chennai", "Delhi", "Hyderabad", "Mumbai", "Pune"];
@@ -63,6 +64,10 @@ export default function HomePage() {
     document.getElementById("restaurants")?.scrollIntoView({ behavior: "smooth" });
   }
 
+  function openGenie() {
+    (document.getElementById("genie-chat-trigger") as HTMLButtonElement | null)?.click();
+  }
+
   function useLocation() {
     if (!window.isSecureContext || !navigator.geolocation) {
       setLocationMessage("Open Twiggy on localhost or HTTPS to include travel time.");
@@ -87,8 +92,8 @@ export default function HomePage() {
 
       <div className="mode-tabs" role="tablist" aria-label="Twiggy modes">
         <button className="mode-tab active" type="button"><span>🛵</span><b>Delivery</b><small>Fast food at home</small></button>
-        <button className="mode-tab" type="button"><span>🍽️</span><b>Dine out</b><small>Discover places nearby</small></button>
-        <button className="mode-tab" type="button"><span>✦</span><b>Genie</b><small>Order by asking</small></button>
+        <Link className="mode-tab" href="/dine-out"><span>🍽️</span><b>Dine out</b><small>Discover places nearby</small></Link>
+        <button className="mode-tab" type="button" onClick={openGenie}><span>✦</span><b>Genie</b><small>Order by asking</small></button>
       </div>
 
       <section className="hero" id="discover">
@@ -106,7 +111,7 @@ export default function HomePage() {
             <button type="submit">Search</button>
           </form>
         </div>
-        <div className="genie-card"><div className="genie-orb">✦</div><p className="eyebrow">MEET GENIE</p><h2>Order by simply asking.</h2><p>“Find something spicy under ₹300, no peanuts, ready in 30 minutes.”</p><button className="genie-button" type="button">Ask Genie <span>→</span></button></div>
+        <div className="genie-card"><div className="genie-orb">✦</div><p className="eyebrow">MEET GENIE</p><h2>Order by simply asking.</h2><p>“Find something spicy under ₹300, no peanuts, ready in 30 minutes.”</p><button className="genie-button" type="button" onClick={openGenie}>Ask Genie <span>→</span></button></div>
       </section>
 
       <section className="category-section" aria-label="Browse by cuisine">
@@ -179,8 +184,8 @@ export default function HomePage() {
           </>}
       </section>
 
-      <section className="collections-section"><div className="section-heading compact"><div><p className="eyebrow">CURATED FOR YOU</p><h2>Explore collections</h2></div><button className="text-button" type="button">View all →</button></div><div className="collection-grid"><article className="collection-card collection-one"><span>Late-night cravings</span><small>Comfort food after dark</small></article><article className="collection-card collection-two"><span>Fresh & feel good</span><small>Light meals, big flavour</small></article><article className="collection-card collection-three"><span>Weekend favourites</span><small>Make the table happy</small></article></div></section>
-      <button className="floating-genie" type="button"><span>✦</span> Ask Genie</button>
+      <section className="collections-section"><div className="section-heading compact"><div><p className="eyebrow">CURATED FOR YOU</p><h2>Explore collections</h2></div><Link className="text-button" href="/collections">View all →</Link></div><div className="collection-grid"><Link href="/collections" className="collection-card collection-one"><span>Late-night cravings</span><small>Comfort food after dark</small></Link><Link href="/collections" className="collection-card collection-two"><span>Fresh & feel good</span><small>Light meals, big flavour</small></Link><Link href="/collections" className="collection-card collection-three"><span>Weekend favourites</span><small>Make the table happy</small></Link></div></section>
+      <GenieChat />
     </main>
   );
 }

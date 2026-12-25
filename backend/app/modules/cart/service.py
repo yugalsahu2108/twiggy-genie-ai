@@ -3,12 +3,16 @@ from uuid import UUID
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.guardrails.allergens import find_allergen_conflicts
+from app.guardrails.budget import requires_budget_confirmation
+from app.guardrails.diet import is_diet_compatible
 from app.modules.cart.models import CartItem
 from app.modules.cart.repository import (
     get_cart,
     get_cart_item,
     get_dish,
     get_or_create_cart,
+    get_user_profile,
 )
 from app.modules.cart.schemas import (
     AddCartItemRequest,
@@ -75,12 +79,64 @@ async def add_item_to_cart(
             detail="Dish not found.",
         )
 
+    profile = await get_user_profile(db, user_id)
+
+    if profile is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User profile not found.",
+        )
+
+    if not is_diet_compatible(
+        dish_veg_type=dish.veg_type,
+        dish_jain_friendly=dish.jain_friendly,
+        user_diet=profile.diet,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Dish does not match the user's diet.",
+        )
+
+    conflicts = find_allergen_conflicts(
+        dish_allergens=dish.allergens,
+        user_allergens=profile.allergens,
+    )
+
+    if conflicts:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "message": "Dish contains an allergen from the user's profile.",
+                "allergens": conflicts,
+            },
+        )
+
     cart = await get_or_create_cart(db, user_id)
 
-    if cart.restaurant_id is not None and cart.restaurant_id != dish.restaurant_id:
+    if (
+        cart.restaurant_id is not None
+        and cart.restaurant_id != dish.restaurant_id
+    ):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="A cart can contain dishes from only one restaurant.",
+        )
+
+    current_subtotal = sum(
+        item.quantity * item.dish.price
+        for item in cart.items
+    )
+
+    additional_amount = dish.price * payload.quantity
+
+    if requires_budget_confirmation(
+        current_subtotal=current_subtotal,
+        additional_amount=additional_amount,
+        user_budget=profile.budget,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cart total requires budget confirmation.",
         )
 
     cart.restaurant_id = dish.restaurant_id
@@ -99,6 +155,7 @@ async def add_item_to_cart(
         item.quantity += payload.quantity
 
     cart.version += 1
+
     await db.commit()
 
     refreshed_cart = await get_cart(db, user_id)

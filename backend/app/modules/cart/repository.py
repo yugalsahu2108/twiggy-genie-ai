@@ -6,6 +6,7 @@ from sqlalchemy.orm import selectinload
 
 from app.modules.cart.models import Cart, CartItem
 from app.modules.dishes.models import Dish
+from app.modules.users.models import Profile
 
 
 async def get_cart(
@@ -59,6 +60,17 @@ async def get_cart_item(
             CartItem.cart_id == cart_id,
             CartItem.dish_id == dish_id,
         )
+    )
+
+    return result.scalar_one_or_none()
+
+
+async def get_user_profile(
+    db: AsyncSession,
+    user_id: UUID,
+) -> Profile | None:
+    result = await db.execute(
+        select(Profile).where(Profile.user_id == user_id)
     )
 
     return result.scalar_one_or_none()

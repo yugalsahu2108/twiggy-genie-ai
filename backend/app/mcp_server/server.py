@@ -36,6 +36,16 @@ def require_mcp_user_id() -> UUID:
 
 class MCPAuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
+        # This middleware belongs to the MCP endpoint. Let the normal REST API
+        # and browser CORS preflight requests pass through untouched.
+        if request.method == "OPTIONS" or (
+            not request.url.path.startswith("/mcp")
+            and not request.url.path.startswith("/register")
+            and not request.url.path.startswith("/.well-known/")
+            and request.url.path not in {"/authorize", "/token"}
+        ):
+            return await call_next(request)
+
         # MCP Inspector probes these standard discovery routes before opening
         # the authenticated Streamable HTTP session.
         if request.url.path == "/register":

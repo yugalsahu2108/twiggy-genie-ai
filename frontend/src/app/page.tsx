@@ -167,7 +167,7 @@ export default function HomePage() {
             {!restaurants.length && <p role="status">No matches. Try a different dish or clear filters.</p>}
             <div className="restaurant-grid">
               {restaurants.slice(0, pageSize).map(r => (
-                <Link className="restaurant-card restaurant-info" key={r.id} prefetch={false}
+                <Link className={`restaurant-card restaurant-info ${r.cuisine.toLowerCase().replace(/\s+/g, "-")}`} key={r.id} prefetch={false}
                   href={{ pathname: `/restaurants/${encodeURIComponent(r.id)}`, query: options.q ? { q: options.q } : {} }}>
                   <div className="restaurant-title-row"><h3>{r.name}</h3><strong>★ {r.rating.toFixed(1)}</strong></div>
                   <p>{r.cuisine} · {r.city}</p>

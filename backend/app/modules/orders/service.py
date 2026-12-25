@@ -1,0 +1,142 @@
+from sqlalchemy import func
+from uuid import UUID
+
+
+from fastapi import HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.modules.cart.repository import get_cart, get_user_profile
+from app.modules.confirmation.repository import get_active_confirmation
+from app.modules.orders.models import Order, OrderEvent, OrderItem
+from app.modules.orders.repository import get_confirmation_for_user
+from app.modules.orders.schemas import (
+    OrderResponse,
+    PlaceOrderRequest,
+)
+from app.modules.restaurants.models import Restaurant
+
+
+async def place_user_order(
+    db: AsyncSession,
+    user_id: UUID,
+    payload: PlaceOrderRequest,
+) -> OrderResponse:
+    confirmation = await get_confirmation_for_user(
+        db=db,
+        confirmation_id=payload.confirmation_id,
+        user_id=user_id,
+    )
+
+    if confirmation is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid, expired, or already-used confirmation ID.",
+        )
+
+    cart = await get_cart(db, user_id)
+
+    if cart is None or not cart.items:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cart is empty.",
+        )
+
+    if cart.id != confirmation.cart_id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Confirmation does not match the current cart.",
+        )
+
+    if cart.version != confirmation.cart_version:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cart changed after preview. Create a new preview.",
+        )
+
+    restaurant_result = await db.execute(
+        select(Restaurant).where(
+            Restaurant.id == cart.restaurant_id
+        )
+    )
+    restaurant = restaurant_result.scalar_one_or_none()
+
+    if restaurant is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Restaurant not found.",
+        )
+
+    if not restaurant.is_open:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Restaurant is closed and cannot accept orders.",
+        )
+
+    profile = await get_user_profile(db, user_id)
+
+    if profile is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User profile not found.",
+        )
+
+    total_amount = sum(
+        item.quantity * item.dish.price
+        for item in cart.items
+    )
+
+    eta_minutes = max(
+        item.dish.prep_minutes
+        for item in cart.items
+    ) + 15
+
+    order = Order(
+        user_id=user_id,
+        restaurant_id=restaurant.id,
+        confirmation_id=confirmation.id,
+        status="PLACED",
+        total_amount=total_amount,
+        delivery_city=profile.city,
+        delivery_address=profile.address,
+        eta_minutes=eta_minutes,
+    )
+    db.add(order)
+    await db.flush()
+
+    for cart_item in cart.items:
+        db.add(
+            OrderItem(
+                order_id=order.id,
+                dish_id=cart_item.dish_id,
+                dish_name=cart_item.dish.name,
+                unit_price=cart_item.dish.price,
+                quantity=cart_item.quantity,
+            )
+        )
+
+    db.add(
+        OrderEvent(
+            order_id=order.id,
+            sequence_number=1,
+            status="PLACED",
+            message="Order placed successfully.",
+        )
+    )
+
+    confirmation.used_at = func.now()
+
+    await db.commit()
+    await db.refresh(order)
+
+    return OrderResponse(
+        id=order.id,
+        confirmation_id=order.confirmation_id,
+        restaurant_id=order.restaurant_id,
+        status=order.status,
+        total_amount=order.total_amount,
+        delivery_city=order.delivery_city,
+        delivery_address=order.delivery_address,
+        eta_minutes=order.eta_minutes,
+        placed_at=order.placed_at,
+    )

@@ -1,0 +1,20 @@
+from datetime import datetime
+from uuid import UUID
+
+from pydantic import BaseModel
+
+
+class PlaceOrderRequest(BaseModel):
+    confirmation_id: UUID
+
+
+class OrderResponse(BaseModel):
+    id: UUID
+    confirmation_id: UUID
+    restaurant_id: str
+    status: str
+    total_amount: int
+    delivery_city: str
+    delivery_address: str | None
+    eta_minutes: int
+    placed_at: datetime

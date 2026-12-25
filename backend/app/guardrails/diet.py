@@ -6,6 +6,9 @@ def is_diet_compatible(
     user_diet = user_diet.strip().lower()
     dish_veg_type = dish_veg_type.strip().lower()
 
+    if user_diet in {"any", "none"}:
+        return True
+
     if user_diet == "veg":
         return dish_veg_type == "veg"
 

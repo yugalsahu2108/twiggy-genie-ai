@@ -38,6 +38,16 @@ async def place_user_order(
             detail="Invalid, expired, or already-used confirmation ID.",
         )
 
+    if confirmation.total_amount > 2000 and (
+        payload.second_confirmation_id is None
+        or confirmation.second_confirmation_id != payload.second_confirmation_id
+        or confirmation.second_confirmed_at is None
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This order requires a second confirmation.",
+        )
+
     cart = await get_cart(db, user_id)
 
     if cart is None or not cart.items:

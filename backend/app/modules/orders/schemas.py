@@ -6,6 +6,7 @@ from pydantic import BaseModel
 
 class PlaceOrderRequest(BaseModel):
     confirmation_id: UUID
+    second_confirmation_id: UUID | None = None
 
 
 class CancelOrderRequest(BaseModel):

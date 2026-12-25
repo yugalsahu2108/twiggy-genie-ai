@@ -20,3 +20,14 @@ class OrderPreviewResponse(BaseModel):
     total_amount: int
     expires_at: datetime
     requires_second_confirmation: bool
+
+
+class SecondConfirmationRequest(BaseModel):
+    confirmation_id: UUID
+
+
+class SecondConfirmationResponse(BaseModel):
+    confirmation_id: UUID
+    second_confirmation_id: UUID
+    total_amount: int
+    expires_at: datetime

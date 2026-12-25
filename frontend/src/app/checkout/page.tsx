@@ -13,6 +13,7 @@ type Preview = {
   items: { dish_name: string; quantity: number; unit_price: number; line_total: number }[];
   total_amount: number; requires_second_confirmation: boolean;
 };
+type SecondConfirmation = { second_confirmation_id: string };
 type Order = { id: string; status: string; eta_minutes: number; total_amount: number };
 const api = process.env.NEXT_PUBLIC_API_URL ?? "";
 
@@ -29,8 +30,10 @@ export default function CheckoutPage() {
   const [city, setCity] = useState("");
   const [address, setAddress] = useState("");
   const [confirmed, setConfirmed] = useState(false);
+  const [secondConfirmationId, setSecondConfirmationId] = useState("");
   const [loading, setLoading] = useState(true);
   const [placing, setPlacing] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState("");
   const [order, setOrder] = useState<Order | null>(null);
 
@@ -50,7 +53,8 @@ export default function CheckoutPage() {
   }, []);
 
   async function placeOrder() {
-    if (!profile || !preview || !city.trim() || !address.trim() || !confirmed) return;
+    if (!profile || !preview || !city.trim() || !address.trim() || !confirmed ||
+      (preview.requires_second_confirmation && !secondConfirmationId)) return;
     const token = sessionStorage.getItem("twiggy_access_token");
     if (!token) { window.location.replace("/login"); return; }
     setPlacing(true); setError("");
@@ -62,13 +66,34 @@ export default function CheckoutPage() {
           diet: profile.diet, allergens: profile.allergens, budget: profile.budget }),
       }));
       const result = await readResponse(await fetch(`${api}/api/orders`, {
-        method: "POST", headers, body: JSON.stringify({ confirmation_id: preview.confirmation_id }),
+        method: "POST", headers,
+        body: JSON.stringify({
+          confirmation_id: preview.confirmation_id,
+          second_confirmation_id: secondConfirmationId || null,
+        }),
       }));
       clear();
       setOrder(result);
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : "Unable to place your order.");
     } finally { setPlacing(false); }
+  }
+
+  async function confirmHighValueOrder() {
+    if (!preview?.requires_second_confirmation || confirming) return;
+    const token = sessionStorage.getItem("twiggy_access_token");
+    if (!token) { window.location.replace("/login"); return; }
+    setConfirming(true); setError("");
+    try {
+      const result = await readResponse(await fetch(`${api}/api/orders/preview/confirm`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ confirmation_id: preview.confirmation_id }),
+      })) as SecondConfirmation;
+      setSecondConfirmationId(result.second_confirmation_id);
+    } catch (reason: unknown) {
+      setError(reason instanceof Error ? reason.message : "Unable to confirm this order.");
+    } finally { setConfirming(false); }
   }
 
   if (loading) return <main className="checkout-page"><div className="checkout-skeleton">Preparing your checkout…</div></main>;
@@ -97,8 +122,13 @@ export default function CheckoutPage() {
           <div className="checkout-card-heading"><span className="step">2</span><div><h2>Order summary</h2><p>{preview.items.length} dish{preview.items.length === 1 ? "" : "es"}</p></div></div>
           {preview.items.map(item => <div className="summary-line" key={item.dish_name}><span>{item.quantity} × {item.dish_name}</span><strong>₹{item.line_total}</strong></div>)}
           <div className="summary-total"><strong>Total</strong><strong>₹{preview.total_amount}</strong></div>
-          {preview.requires_second_confirmation && <p className="summary-note">Orders above ₹2,000 require Genie’s additional confirmation flow.</p>}
-          <button className="auth-submit checkout-submit" disabled={placing || preview.requires_second_confirmation || !confirmed || !city.trim() || !address.trim()} onClick={placeOrder}>{placing ? "Placing order…" : "Place order"}</button>
+          {preview.requires_second_confirmation && <>
+            <p className="summary-note">Orders above ₹2,000 need one extra confirmation before placing.</p>
+            <button className="text-button checkout-confirm" disabled={confirming || !!secondConfirmationId} onClick={confirmHighValueOrder}>
+              {secondConfirmationId ? "High-value order confirmed" : confirming ? "Confirming…" : "Confirm high-value order"}
+            </button>
+          </>}
+          <button className="auth-submit checkout-submit" disabled={placing || confirming || !confirmed || !city.trim() || !address.trim() || (preview.requires_second_confirmation && !secondConfirmationId)} onClick={placeOrder}>{placing ? "Placing order…" : "Place order"}</button>
           <p className="checkout-secure">You’ll only be charged after you confirm.</p>
         </aside>
       </div>}

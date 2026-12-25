@@ -139,7 +139,7 @@ class Profile(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "diet IN ('veg', 'jain', 'eggetarian', 'nonveg')",
+            "diet IN ('any', 'veg', 'jain', 'eggetarian', 'nonveg')",
             name="ck_profiles_diet",
         ),
         CheckConstraint(

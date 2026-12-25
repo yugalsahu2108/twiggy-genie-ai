@@ -212,6 +212,8 @@ h2 { font-family: "Playfair Display", serif; font-size: 31px; letter-spacing: -.
 .summary-line span { color: #55486a; }
 .summary-total { margin-top: 4px; border-bottom: 0; font-size: 19px; }
 .summary-note, .checkout-secure { color: #756983; font-size: 13px; line-height: 1.5; }
+.checkout-confirm { width: 100%; margin-top: 10px; padding: 11px 14px; border: 1px solid #c8b8f1; border-radius: 10px; background: #f5f1ff; color: #6041c4; font-weight: 700; }
+.checkout-confirm:disabled { opacity: .7; cursor: default; }
 .checkout-submit { width: 100%; margin-top: 18px; }
 .checkout-secure { text-align: center; margin: 12px 0 0; }
 .checkout-skeleton { margin-top: 100px; padding: 28px; border-radius: 20px; background: #f3efff; color: #6341c6; text-align: center; }

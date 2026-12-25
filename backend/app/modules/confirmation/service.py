@@ -1,6 +1,7 @@
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException, status
+from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.cart.repository import get_cart
@@ -8,7 +9,9 @@ from app.modules.confirmation.repository import create_confirmation
 from app.modules.confirmation.schemas import (
     OrderPreviewItem,
     OrderPreviewResponse,
+    SecondConfirmationResponse,
 )
+from app.modules.confirmation.repository import get_active_confirmation
 
 
 async def preview_user_order(
@@ -74,4 +77,37 @@ async def preview_user_order(
         total_amount=total_amount,
         expires_at=confirmation.expires_at,
         requires_second_confirmation=total_amount > 2000,
+    )
+
+
+async def confirm_high_value_order(
+    db: AsyncSession,
+    user_id: UUID,
+    confirmation_id: UUID,
+) -> SecondConfirmationResponse:
+    confirmation = await get_active_confirmation(db, confirmation_id, user_id)
+
+    if confirmation is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid, expired, or already-used confirmation ID.",
+        )
+
+    if confirmation.total_amount <= 2000:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This order does not require a second confirmation.",
+        )
+
+    if confirmation.second_confirmation_id is None:
+        confirmation.second_confirmation_id = uuid4()
+        confirmation.second_confirmed_at = func.now()
+        await db.commit()
+        await db.refresh(confirmation)
+
+    return SecondConfirmationResponse(
+        confirmation_id=confirmation.id,
+        second_confirmation_id=confirmation.second_confirmation_id,
+        total_amount=confirmation.total_amount,
+        expires_at=confirmation.expires_at,
     )

@@ -1,4 +1,5 @@
 from contextvars import ContextVar
+import logging
 from uuid import UUID
 
 import httpx
@@ -20,6 +21,9 @@ from app.modules.restaurants.service import search_restaurants as search_restaur
 from app.modules.users.models import Profile, User
 
 
+logger = logging.getLogger(__name__)
+
+
 current_mcp_user_id: ContextVar[UUID | None] = ContextVar("current_mcp_user_id", default=None)
 
 
@@ -32,6 +36,41 @@ def require_mcp_user_id() -> UUID:
 
 class MCPAuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
+        # MCP Inspector probes these standard discovery routes before opening
+        # the authenticated Streamable HTTP session.
+        if request.url.path == "/register":
+            return JSONResponse(
+                {
+                    "client_id": "twiggy-mcp-inspector",
+                    "redirect_uris": [],
+                    "grant_types": ["authorization_code"],
+                    "response_types": ["code"],
+                    "token_endpoint_auth_method": "none",
+                },
+                status_code=201,
+            )
+        if "oauth-protected-resource" in request.url.path:
+            return JSONResponse(
+                {
+                    "resource": f"{str(request.base_url).rstrip('/')}/mcp",
+                    "authorization_servers": [],
+                }
+            )
+        if request.url.path.startswith("/.well-known/"):
+            return JSONResponse(
+                {
+                    "issuer": str(request.base_url).rstrip("/"),
+                    "authorization_endpoint": f"{str(request.base_url).rstrip('/')}/authorize",
+                    "token_endpoint": f"{str(request.base_url).rstrip('/')}/token",
+                    "registration_endpoint": f"{str(request.base_url).rstrip('/')}/register",
+                    "response_types_supported": ["code"],
+                    "grant_types_supported": ["authorization_code"],
+                    "code_challenge_methods_supported": ["S256"],
+                    "token_endpoint_auth_methods_supported": ["none"],
+                    "scopes_supported": [],
+                }
+            )
+
         authorization = request.headers.get("authorization", "")
         scheme, _, token = authorization.partition(" ")
         if scheme.lower() != "bearer" or not token:
@@ -90,6 +129,7 @@ class MCPAuthMiddleware(BaseHTTPMiddleware):
             finally:
                 current_mcp_user_id.reset(context_token)
         except Exception:
+            logger.exception("MCP authentication or request handling failed")
             return JSONResponse(
                 {"error": "Invalid or expired bearer token"},
                 status_code=401,

@@ -1,3 +1,5 @@
+from contextlib import asynccontextmanager
+
 from fastapi import Depends, FastAPI, HTTPException, status
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -65,3 +67,13 @@ mcp_http_app = mcp_server.streamable_http_app(
 )
 mcp_http_app.add_middleware(MCPAuthMiddleware)
 app.mount("/", mcp_http_app)
+
+
+@asynccontextmanager
+async def application_lifespan(_app):
+    session_manager = mcp_server._lowlevel_server._session_manager
+    async with session_manager.run():
+        yield
+
+
+app.router.lifespan_context = application_lifespan

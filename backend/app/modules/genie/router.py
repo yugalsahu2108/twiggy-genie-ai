@@ -3,10 +3,10 @@ import re
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.security import get_current_app_user
 from app.db.database import get_db
-from app.modules.dishes.repository import find_restaurant_menu
-from app.modules.genie.schemas import GenieFeaturedDish, GenieRestaurantResult, GenieSearchRequest, GenieSearchResponse
-from app.modules.restaurants.service import search_restaurants
+from app.mcp_server.server import add_to_cart_tool, get_menu_tool, search_restaurants_tool
+from app.modules.genie.schemas import GenieAddToCartRequest, GenieFeaturedDish, GenieRestaurantResult, GenieSearchRequest, GenieSearchResponse
 
 
 router = APIRouter(prefix="/api/genie", tags=["Genie"])
@@ -52,8 +52,8 @@ def parse_prompt(prompt: str) -> tuple[dict[str, str | int], str]:
 @router.post("/search", response_model=GenieSearchResponse)
 async def genie_search(payload: GenieSearchRequest, db: AsyncSession = Depends(get_db)) -> GenieSearchResponse:
     filters, query = parse_prompt(payload.prompt)
-    result = await search_restaurants(
-        db=db,
+    raw_result = await search_restaurants_tool(
+        db,
         q=query or None,
         city=filters.get("city"),
         cuisine=filters.get("cuisine"),
@@ -65,15 +65,26 @@ async def genie_search(payload: GenieSearchRequest, db: AsyncSession = Depends(g
         limit=6,
     )
     recommendations = []
-    for restaurant in result.restaurants:
-        _, dishes = await find_restaurant_menu(db, restaurant.id)
-        featured = dishes[0] if dishes else None
+    for restaurant in raw_result["restaurants"]:
+        menu = await get_menu_tool(db, restaurant["id"])
+        dishes = menu.get("dishes", [])
+        featured = max(dishes, key=lambda dish: (dish.get("rating") or 0, -(dish.get("price") or 0)), default=None)
         recommendations.append(GenieRestaurantResult(
-            **restaurant.model_dump(),
-            featured_dish=GenieFeaturedDish(id=featured.id, name=featured.name, price=featured.price) if featured else None,
+            **restaurant,
+            featured_dish=GenieFeaturedDish(id=featured["id"], name=featured["name"], price=featured["price"]) if featured else None,
         ))
     if recommendations:
         reply = f"I found {len(recommendations)} places that fit your request."
     else:
         reply = "I could not find an exact match. Try a wider budget, city, or cuisine."
     return GenieSearchResponse(reply=reply, filters=filters, restaurants=recommendations)
+
+
+@router.post("/cart")
+async def genie_add_to_cart(
+    payload: GenieAddToCartRequest,
+    user=Depends(get_current_app_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Add Genie’s selected recommendation through the shared MCP cart tool."""
+    return await add_to_cart_tool(db, user.id, payload.dish_id, payload.quantity)

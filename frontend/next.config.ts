@@ -3,7 +3,7 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   allowedDevOrigins: ["192.168.1.103"],
   async rewrites() {
-    return ["/api/profile", "/api/restaurants/search", "/api/cart", "/api/cart/items", "/api/cart/items/:path*", "/api/orders", "/api/orders/:path*"].map(source => ({
+    return ["/api/profile", "/api/restaurants/search", "/api/cart", "/api/cart/items", "/api/cart/items/:path*", "/api/orders", "/api/orders/:path*", "/api/genie/:path*"].map(source => ({
       source,
       destination: `http://127.0.0.1:8000${source}`,
     }));

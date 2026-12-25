@@ -5,6 +5,7 @@ from uuid import UUID
 import httpx
 from mcp.server.mcpserver import MCPServer
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
@@ -155,6 +156,55 @@ mcp_server = MCPServer(
 )
 
 
+async def search_restaurants_tool(
+    db: AsyncSession,
+    *,
+    city: str | None = None,
+    cuisine: str | None = None,
+    diet: str | None = None,
+    max_price: int | None = None,
+    min_rating: float | None = None,
+    max_eta: int | None = None,
+    latitude: float | None = None,
+    longitude: float | None = None,
+    limit: int = 20,
+    offset: int = 0,
+) -> dict:
+    result = await search_restaurants_service(
+        db, city=city, cuisine=cuisine, diet=diet, max_price=max_price,
+        min_rating=min_rating, max_eta=max_eta, latitude=latitude,
+        longitude=longitude, limit=limit, offset=offset,
+    )
+    return result.model_dump(mode="json")
+
+
+async def get_menu_tool(db: AsyncSession, restaurant_id: str) -> dict:
+    restaurant, dishes = await find_restaurant_menu(db, restaurant_id)
+    if restaurant is None:
+        return {"error": "Restaurant not found"}
+    return {
+        "restaurant_id": restaurant.id,
+        "restaurant_name": restaurant.name,
+        "is_open": restaurant.is_open,
+        "dishes": [
+            {
+                "id": dish.id, "name": dish.name, "veg_type": dish.veg_type,
+                "jain_friendly": dish.jain_friendly, "spice_level": dish.spice_level,
+                "allergens": dish.allergens, "price": dish.price,
+                "prep_minutes": dish.prep_minutes, "rating": dish.rating,
+            }
+            for dish in dishes
+        ],
+    }
+
+
+async def add_to_cart_tool(db: AsyncSession, user_id: UUID, dish_id: str, quantity: int = 1) -> dict:
+    result = await add_item_to_cart(
+        db, user_id, AddCartItemRequest(dish_id=dish_id, quantity=quantity)
+    )
+    return result.model_dump(mode="json")
+
+
 @mcp_server.tool()
 async def search_restaurants(
     city: str | None = None,
@@ -168,46 +218,25 @@ async def search_restaurants(
 ) -> dict:
     """Search open restaurants using dietary, price, rating, and ETA filters."""
     async with AsyncSessionLocal() as db:
-        result = await search_restaurants_service(
+        return await search_restaurants_tool(
             db, city=city, cuisine=cuisine, diet=diet, max_price=max_price,
-            min_rating=min_rating, max_eta=max_eta,
-            latitude=latitude, longitude=longitude,
+            min_rating=min_rating, max_eta=max_eta, latitude=latitude,
+            longitude=longitude,
         )
-        return result.model_dump(mode="json")
 
 
 @mcp_server.tool()
 async def get_menu(restaurant_id: str) -> dict:
     """Return the menu for a restaurant."""
     async with AsyncSessionLocal() as db:
-        restaurant, dishes = await find_restaurant_menu(db, restaurant_id)
-        if restaurant is None:
-            return {"error": "Restaurant not found"}
-        return {
-            "restaurant_id": restaurant.id,
-            "restaurant_name": restaurant.name,
-            "is_open": restaurant.is_open,
-            "dishes": [
-                {
-                    "id": dish.id, "name": dish.name, "veg_type": dish.veg_type,
-                    "jain_friendly": dish.jain_friendly, "spice_level": dish.spice_level,
-                    "allergens": dish.allergens, "price": dish.price,
-                    "prep_minutes": dish.prep_minutes, "rating": dish.rating,
-                }
-                for dish in dishes
-            ],
-        }
+        return await get_menu_tool(db, restaurant_id)
 
 
 @mcp_server.tool()
 async def add_to_cart(dish_id: str, quantity: int = 1) -> dict:
     """Add a dish to the authenticated user's cart with guardrails applied."""
     async with AsyncSessionLocal() as db:
-        result = await add_item_to_cart(
-            db, require_mcp_user_id(),
-            AddCartItemRequest(dish_id=dish_id, quantity=quantity),
-        )
-        return result.model_dump(mode="json")
+        return await add_to_cart_tool(db, require_mcp_user_id(), dish_id, quantity)
 
 
 @mcp_server.tool()

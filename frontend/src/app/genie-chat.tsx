@@ -37,7 +37,7 @@ export default function GenieChat() {
     if (!token) { window.location.assign("/login"); return; }
     setAdding(result.featured_dish.id); setError("");
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL ?? ""}/api/cart/items`, {
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL ?? ""}/api/genie/cart`, {
         method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify({ dish_id: result.featured_dish.id, quantity: 1 }),
       });

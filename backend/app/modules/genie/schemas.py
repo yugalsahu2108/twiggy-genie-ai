@@ -9,6 +9,11 @@ class GenieSearchRequest(BaseModel):
     longitude: float | None = Field(default=None, ge=-180, le=180)
 
 
+class GenieAddToCartRequest(BaseModel):
+    dish_id: str = Field(min_length=1, max_length=10)
+    quantity: int = Field(default=1, ge=1, le=20)
+
+
 class GenieSearchResponse(BaseModel):
     reply: str
     filters: dict[str, str | int | float]

@@ -1,0 +1,64 @@
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.modules.cart.models import Cart, CartItem
+from app.modules.dishes.models import Dish
+
+
+async def get_cart(
+    db: AsyncSession,
+    user_id: UUID,
+) -> Cart | None:
+    result = await db.execute(
+        select(Cart)
+        .options(
+            selectinload(Cart.items).selectinload(CartItem.dish)
+        )
+        .where(Cart.user_id == user_id)
+    )
+
+    return result.scalar_one_or_none()
+
+
+async def get_or_create_cart(
+    db: AsyncSession,
+    user_id: UUID,
+) -> Cart:
+    cart = await get_cart(db, user_id)
+
+    if cart is not None:
+        return cart
+
+    cart = Cart(user_id=user_id)
+    db.add(cart)
+    await db.flush()
+    return cart
+
+
+async def get_dish(
+    db: AsyncSession,
+    dish_id: str,
+) -> Dish | None:
+    result = await db.execute(
+        select(Dish).where(Dish.id == dish_id)
+    )
+
+    return result.scalar_one_or_none()
+
+
+async def get_cart_item(
+    db: AsyncSession,
+    cart_id: UUID,
+    dish_id: str,
+) -> CartItem | None:
+    result = await db.execute(
+        select(CartItem).where(
+            CartItem.cart_id == cart_id,
+            CartItem.dish_id == dish_id,
+        )
+    )
+
+    return result.scalar_one_or_none()

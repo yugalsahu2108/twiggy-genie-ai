@@ -6,6 +6,7 @@ from app.modules.auth.router import router as auth_router
 from app.modules.evaluation.router import router as evaluation_router
 from app.modules.restaurants.router import router as restaurants_router
 from app.modules.dishes.router import router as dishes_router
+from app.modules.cart.router import router as cart_router
 
 from app.core.config import settings
 from app.db.database import get_db
@@ -22,6 +23,7 @@ app.include_router(auth_router)
 app.include_router(evaluation_router)
 app.include_router(restaurants_router)
 app.include_router(dishes_router)
+app.include_router(cart_router)
 
 @app.get("/health", tags=["Health"])
 async def health_check():

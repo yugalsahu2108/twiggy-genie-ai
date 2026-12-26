@@ -242,6 +242,7 @@ async def remove_cart_item(
     db: AsyncSession,
     user_id: UUID,
     dish_id: str,
+    commit: bool = True,
 ) -> CartResponse:
     cart = await get_cart(db, user_id)
     if cart is None:
@@ -257,5 +258,8 @@ async def remove_cart_item(
     cart.version += 1
     if not cart.items:
         cart.restaurant_id = None
-    await db.commit()
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
     return build_cart_response(cart)

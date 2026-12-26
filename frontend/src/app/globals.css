@@ -226,6 +226,10 @@ h2 { font-family: "Playfair Display", serif; font-size: 31px; letter-spacing: -.
 .genie-typing span { width: 6px; height: 6px; border-radius: 50%; background: #8061e7; animation: genie-pulse 1s ease-in-out infinite; }
 .genie-typing span:nth-child(2) { animation-delay: .15s; }.genie-typing span:nth-child(3) { animation-delay: .3s; }
 .genie-typing em { margin-left: 5px; font-size: 12px; font-style: normal; }
+.genie-progress { min-width: 220px; }
+.genie-live-trace { display: grid; gap: 6px; margin-top: 11px; color: #76688b; font-size: 11px; }
+.genie-live-trace span { display: flex; align-items: center; gap: 7px; }
+.genie-live-trace i { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; color: white; background: #8061e7; font-style: normal; font-size: 9px; }
 .genie-trace-details { margin-top: 12px; color: #6041c4; font-size: 12px; }.genie-trace-details summary { cursor: pointer; font-weight: 700; }
 .genie-trace-list { display: grid; gap: 6px; margin-top: 9px; color: #76688b; font-size: 12px; }
 .genie-trace-list span { display: flex; align-items: center; gap: 8px; }.genie-trace-list i { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; color: white; background: #8061e7; font-style: normal; font-size: 10px; }

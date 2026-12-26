@@ -1,6 +1,8 @@
 import asyncio
+import json
 import logging
 import re
+from difflib import SequenceMatcher
 from typing import Any, Literal
 
 import httpx
@@ -10,6 +12,58 @@ from app.core.config import settings
 
 
 logger = logging.getLogger(__name__)
+
+# Distinctive search terms from the seeded menu. Keep ordinary words such as
+# "butter" out of fuzzy matching so requests like "something better" stay intact.
+_FOOD_WORDS = frozenset("""
+    biryani dosa paratha chettinad chicken chilli paneer chocolate brownie chole
+    bhature masala dabeli makhani custard hyderabadi sambar kadai khichdi
+    mutton mysore tikka chikki prawn quinoa rasmalai schezwan noodles
+    manchurian thali bhaji gulab jamun millet vegetarian eggetarian
+""".split())
+_ALIASES = {"dosaa": "dosa", "dosai": "dosa", "idly": "idli", "biriyani": "biryani"}
+_SEMANTIC_ALIASES = {
+    "indian crepe": "dosa",
+    "savory crepe": "dosa",
+    "rice dish": "biryani",
+    "spiced rice": "biryani",
+    "fried dumpling": "vada",
+    "lentil donut": "vada",
+    "indian flatbread": "paratha",
+}
+
+
+def normalize_food_language(text: str) -> str:
+    normalized = text.lower()
+    for phrase, replacement in sorted(_SEMANTIC_ALIASES.items(), key=lambda item: -len(item[0])):
+        normalized = re.sub(rf"\b{re.escape(phrase)}\b", replacement, normalized)
+    return normalized
+
+
+def correct_food_spelling(text: str, changes: list[str] | None = None) -> str:
+    text = normalize_food_language(text)
+    def correct(match: re.Match[str]) -> str:
+        word = match.group().lower()
+        if word in _ALIASES:
+            return _ALIASES[word]
+        if word in _FOOD_WORDS or len(word) < 5:
+            return match.group()
+        candidates = []
+        for term in _FOOD_WORDS:
+            if term[:2] != word[:2] or abs(len(term) - len(word)) > 1:
+                continue
+            score = SequenceMatcher(None, word, term).ratio()
+            if score >= (0.70 if min(len(word), len(term)) >= 7 else 0.80):
+                candidates.append(term)
+        return candidates[0] if len(candidates) == 1 else match.group()
+
+    def replace(match: re.Match[str]) -> str:
+        replacement = correct(match)
+        if changes is not None and replacement != match.group().lower():
+            changes.append(f"“{match.group()}” as “{replacement}”")
+        return replacement
+
+    return re.sub(r"\b[a-zA-Z]{4,14}\b", replace, text)
 
 
 class GenieIntent(BaseModel):
@@ -23,8 +77,103 @@ class GenieIntent(BaseModel):
     min_rating: float | None = Field(default=None, ge=0, le=5)
 
 
+class GenieAction(BaseModel):
+    action: Literal[
+        "search", "add_to_cart", "preview_order", "confirm_order", "track_order",
+        "cancel_order", "change_quantity", "swap_dish", "remove_from_cart", "clear_cart", "usual", "conversation",
+    ] = "search"
+    selection: Literal["first", "highest_rating", "named"] | None = None
+    dish_name: str = ""
+    replacement: str = ""
+    quantity: int | None = Field(default=None, ge=1, le=20)
+    rating: float | None = Field(default=None, ge=0, le=5)
+    clear_before: bool = False
+    order_id: str = ""
+    message: str = ""
+
+
+ACTION_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "genie_action",
+        "description": "Classify the user's food ordering request into one action. Preserve conversation context.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["search", "add_to_cart", "preview_order", "confirm_order", "track_order", "cancel_order", "change_quantity", "swap_dish", "remove_from_cart", "clear_cart", "usual", "conversation"]},
+                "selection": {"type": "string", "enum": ["first", "highest_rating", "named"]},
+                "dish_name": {"type": "string"}, "replacement": {"type": "string"},
+                "quantity": {"type": "integer", "minimum": 1, "maximum": 20}, "rating": {"type": "number", "minimum": 0, "maximum": 5}, "clear_before": {"type": "boolean"},
+                "order_id": {"type": "string"}, "message": {"type": "string"},
+            },
+            "required": ["action"],
+        },
+    },
+}
+
+
+def _fallback_action(prompt: str) -> GenieAction:
+    text = prompt.lower().strip()
+    if re.fullmatch(r"(?:yes|confirm|yes please|okay|ok)", text):
+        return GenieAction(action="confirm_order")
+    if re.search(r"\b(?:checkout|check out|preview (?:my )?(?:cart|order)|place (?:my )?order|order now)\b", text):
+        return GenieAction(action="preview_order")
+    if re.search(r"\b(?:track|status|where).*\border\b", text):
+        return GenieAction(action="cancel_order" if "cancel" in text else "track_order")
+    if re.search(r"\b(?:empty|clear|remove everything|empty out)\b.*\bcart\b", text):
+        return GenieAction(action="clear_cart")
+    if re.search(r"\b(?:remove|delete|take out)\b", text):
+        name = re.sub(r".*?\b(?:remove|delete|take out)\b", "", text).replace("from my cart", "").strip()
+        return GenieAction(action="remove_from_cart", dish_name=name)
+    if re.search(r"\b(?:usual|ordered before|order history)\b", text):
+        return GenieAction(action="usual")
+    if re.search(r"\b(?:swap|replace)\b", text):
+        match = re.search(r"(?:swap|replace)\s+(.+?)\s+(?:for|with)\s+(.+)", text)
+        return GenieAction(action="swap_dish", dish_name=match.group(1) if match else "", replacement=match.group(2) if match else "")
+    quantity = re.search(r"\b(?:make|change|set)\s+(.+?)\s+(one|two|three|four|five|\d+)\b", text)
+    if quantity:
+        words = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5}
+        count = words[quantity.group(2)] if quantity.group(2) in words else int(quantity.group(2))
+        return GenieAction(action="change_quantity", dish_name=quantity.group(1), quantity=count)
+    if re.search(r"\b(?:add|include|put|select|choose|take|get)\b", text):
+        if re.search(r"highest|top|best|maximum|highest-rated", text):
+            return GenieAction(action="add_to_cart", selection="highest_rating")
+        rating = re.search(r"(\d+(?:\.\d+)?)\s*(?:rating|stars?)", text)
+        if rating:
+            return GenieAction(action="add_to_cart", selection="named", rating=float(rating.group(1)))
+        clear_before = bool(re.search(r"(?:empty|clear|remove).*cart", text))
+        return GenieAction(action="add_to_cart", selection="first" if re.search(r"it|that|first|new one", text) else "named", dish_name=re.sub(r".*?\b(?:add|include|put|select|choose|take|get)\b", "", text).strip(), clear_before=clear_before)
+    if re.fullmatch(r"(?:hi|hello|hey|gm|morning|sup|thanks|thank you|okay|ok|help)", text):
+        return GenieAction(action="conversation")
+    return GenieAction(action="search")
+
+
+async def interpret_action(prompt: str, context: list[str] | None = None) -> GenieAction:
+    prior = [item.strip() for item in (context or []) if item.strip()]
+    effective = "\n".join([*(f"Earlier user request: {item}" for item in prior), f"Latest user request: {prompt}"])
+    providers = (
+        (settings.GEMINI_API_KEY, settings.GEMINI_MODEL, "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"),
+        (settings.GROQ_API_KEY, settings.GROQ_MODEL, "https://api.groq.com/openai/v1/chat/completions"),
+        (settings.OPENROUTER_API_KEY, settings.OPENROUTER_MODEL, "https://openrouter.ai/api/v1/chat/completions"),
+    )
+    messages = [{"role": "system", "content": "Classify the latest request using the full conversation. Use search for food discovery, add_to_cart for choosing a recommendation, preview_order for checkout, and confirm_order only when the user confirms a preview. Use conversation for greetings or general questions."}, {"role": "user", "content": effective}]
+    async with httpx.AsyncClient(timeout=5) as client:
+        for secret, model, url in providers:
+            key = secret.get_secret_value().strip() if secret else ""
+            if not key or key.startswith("your_"):
+                continue
+            try:
+                response = await client.post(url, headers={"Authorization": f"Bearer {key}"}, json={"model": model, "messages": messages, "tools": [ACTION_TOOL], "tool_choice": "required"})
+                response.raise_for_status()
+                calls = response.json()["choices"][0]["message"]["tool_calls"]
+                return GenieAction.model_validate_json(calls[0]["function"]["arguments"], strict=True)
+            except (httpx.HTTPError, TimeoutError, ValueError, TypeError, KeyError, IndexError):
+                continue
+    return _fallback_action(prompt)
+
+
 def _normalize_intent(intent: GenieIntent) -> GenieIntent:
-    query = intent.query.lower()
+    query = normalize_food_language(intent.query)
     query = re.sub(r"\b(vegetarian|vegan|veg|jain|eggetarian|non[ -]?veg(?:etarian)?)\b", "", query)
     query = re.sub(r"\b(under|below|less than|within)\s*₹?\s*\d+\b", "", query)
     query = re.sub(r"\b(?:ready|delivery|in)\s*(?:under|within)?\s*\d+\s*(?:min|minute)s?\b", "", query)
@@ -34,10 +183,12 @@ def _normalize_intent(intent: GenieIntent) -> GenieIntent:
 def _fallback_intent(prompt: str) -> GenieIntent:
     text = prompt.strip().lower()
     filters: dict[str, Any] = {}
+    eta_pattern = r"\b(?:(?:ready|delivery|in)\s*(?:under|within)?\s*)(\d+)\s*(?:min|minute)s?\b"
+    eta = re.search(eta_pattern, text)
+    text = re.sub(eta_pattern, " ", text)
     budget = re.search(r"(?:under|below|less than|within)\s*₹?\s*(\d+)", text)
     if budget and 0 < int(budget.group(1)) <= 2147483647:
         filters["max_price"] = int(budget.group(1))
-    eta = re.search(r"(?:ready|delivery|in)\s*(?:under|within)?\s*(\d+)\s*(?:min|minute)", text)
     if eta and 0 < int(eta.group(1)) <= 2147483647:
         filters["max_eta"] = int(eta.group(1))
     if re.search(r"\bnon[ -]?veg(?:etarian)?\b", text):
@@ -50,23 +201,37 @@ def _fallback_intent(prompt: str) -> GenieIntent:
         filters["diet"] = "eggetarian"
     elif any(word in text for word in ("chicken", "mutton", "non veg", "non-veg")):
         filters["diet"] = "nonveg"
-    cuisines = ("south indian", "north indian", "street food", "seafood", "chinese", "healthy", "desserts", "biryani")
-    cities = ("bengaluru", "bangalore", "mumbai", "delhi", "hyderabad", "chennai", "pune")
+    cuisines = ("south indian", "north indian", "street food", "seafood", "chinese", "healthy", "desserts")
+    cities = ("bengaluru", "bangalore", "karnataka", "mumbai", "delhi", "hyderabad", "chennai", "pune")
     for cuisine in cuisines:
         if cuisine in text:
             filters["cuisine"] = cuisine
             break
     for city in cities:
         if city in text:
-            filters["city"] = "Bengaluru" if city == "bangalore" else city.title()
+            filters["city"] = "Bengaluru" if city in {"bangalore", "karnataka"} else city.title()
             break
     query = re.sub(r"(?:under|below|less than|within)\s*₹?\s*\d+", "", text)
-    query = re.sub(r"(?:ready|delivery|in)\s*(?:under|within)?\s*\d+\s*(?:min|minute)s?", "", query)
+    query = re.sub(r"[^a-z0-9 -]", " ", query)
+    query = re.sub(r"\b(order|get|am|like|would|some|instead|only|rs|rupees)\b", "", query)
     query = re.sub(r"\b(vegetarian|vegan|veg|jain|eggetarian|non[ -]?veg(?:etarian)?)\b", "", query)
     for term in (*cuisines, *cities):
         query = query.replace(term, "")
-    query = re.sub(r"\b(find|show|me|something|food|restaurant|restaurants|please|i|want|under|with|no|peanuts|dairy|in|near|around|for|and|or)\b", "", query)
+    query = re.sub(r"\b(find|show|me|something|food|restaurant|restaurants|please|i|want|to|eat|under|with|no|peanuts|dairy|in|near|around|for|and|or|any|other|place|places|somewhere|anywhere|city)\b", "", query)
     return _normalize_intent(GenieIntent(query=" ".join(query.split()), **filters))
+
+
+def _local_search(turns: list[str]) -> GenieIntent:
+    criteria: dict[str, Any] = {}
+    for turn in turns:
+        if turn.lower().strip(" !?.") in {"hi", "hey", "hello", "thanks", "okay", "ok", "thank you"}:
+            continue
+        current = _fallback_intent(turn)
+        if current.query or current.cuisine:
+            criteria.pop("query", None)
+            criteria.pop("cuisine", None)
+        criteria.update(current.model_dump(exclude_none=True, exclude_defaults=True))
+    return GenieIntent(**criteria)
 
 
 SEARCH_TOOL = {
@@ -101,8 +266,10 @@ def _read_search_call(data: dict) -> GenieIntent:
     return intent
 
 
-async def interpret_prompt(prompt: str) -> GenieIntent:
+async def interpret_prompt(prompt: str, context: list[str] | None = None, emit=None) -> GenieIntent:
     """Fail over only during planning. The router executes the validated search once."""
+    prior_turns = [correct_food_spelling(turn.strip()) for turn in (context or []) if turn.strip()]
+    effective_prompt = "\n".join([*(f"Earlier user request: {turn}" for turn in prior_turns), f"Latest user request: {prompt}"])
     providers = (
         ("gemini", settings.GEMINI_API_KEY, settings.GEMINI_MODEL,
          "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"),
@@ -115,9 +282,11 @@ async def interpret_prompt(prompt: str) -> GenieIntent:
         {"role": "system", "content": (
             "Call search_restaurants once. Preserve explicit dietary, location, time and "
             "budget constraints. Keep dish names such as masala dosa or chicken biryani "
-            "in query. Do not infer extra filters or invent dishes."
+            "in query. Do not infer extra filters or invent dishes. The latest user request "
+            "may be a follow-up such as 'in Mumbai' or 'make it two'. Combine it with the "
+            "earlier user request when preserving constraints."
         )},
-        {"role": "user", "content": prompt},
+        {"role": "user", "content": effective_prompt},
     ]
     async with httpx.AsyncClient(timeout=5) as client:
         for name, secret, model, url in providers:
@@ -126,14 +295,32 @@ async def interpret_prompt(prompt: str) -> GenieIntent:
                 continue
             try:
                 async with asyncio.timeout(5):
-                    response = await client.post(
-                        url,
-                        headers={"Authorization": f"Bearer {key}"},
-                        json={"model": model, "messages": messages,
-                              "tools": [SEARCH_TOOL], "tool_choice": "required"},
-                    )
-                    response.raise_for_status()
-                    intent = _read_search_call(response.json())
+                    body = {"model": model, "messages": messages, "tools": [SEARCH_TOOL], "tool_choice": "required"}
+                    headers = {"Authorization": f"Bearer {key}"}
+                    if emit is None:
+                        response = await client.post(url, headers=headers, json=body)
+                        response.raise_for_status()
+                        intent = _read_search_call(response.json())
+                    else:
+                        function = {"name": "", "arguments": ""}
+                        async with client.stream("POST", url, headers=headers, json={**body, "stream": True}) as response:
+                            response.raise_for_status()
+                            async for line in response.aiter_lines():
+                                if not line.startswith("data:"):
+                                    continue
+                                data = line[5:].strip()
+                                if data == "[DONE]":
+                                    break
+                                for choice in json.loads(data).get("choices", []):
+                                    for call in choice.get("delta", {}).get("tool_calls", []):
+                                        if call.get("index", 0) != 0:
+                                            raise ValueError("Unexpected extra search")
+                                        delta = call.get("function", {})
+                                        function["name"] += delta.get("name") or ""
+                                        function["arguments"] += delta.get("arguments") or ""
+                                        if function["name"] == "search_restaurants":
+                                            emit(f"{name} · receiving search parameters ({len(function['arguments'])} characters)")
+                        intent = _read_search_call({"choices": [{"message": {"tool_calls": [{"function": function}]}}]})
             except (httpx.HTTPError, TimeoutError, ValueError, TypeError, KeyError, IndexError) as exc:
                 # Avoid logging credentials, user prompts or raw model output.
                 reason = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else type(exc).__name__
@@ -143,4 +330,4 @@ async def interpret_prompt(prompt: str) -> GenieIntent:
             return intent
 
     logger.info("Genie search provider=local")
-    return _fallback_intent(prompt)
+    return _local_search([*prior_turns, prompt])

@@ -23,9 +23,11 @@ export default function GenieChat() {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prompt: prompt.trim() }),
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || "Genie is unavailable right now.");
-      setAnswer(data);
+      const raw = await response.text();
+      let data: Response | { detail?: string };
+      try { data = JSON.parse(raw); } catch { throw new Error("Genie is unavailable. Please make sure the backend server is running."); }
+      if (!response.ok) throw new Error((data as { detail?: string }).detail || "Genie is unavailable right now.");
+      setAnswer(data as Response);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Genie is unavailable right now.");
     } finally { setLoading(false); }
@@ -41,7 +43,9 @@ export default function GenieChat() {
         method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify({ dish_id: result.featured_dish.id, quantity: 1 }),
       });
-      const data = await response.json();
+      const raw = await response.text();
+      let data: { detail?: string };
+      try { data = JSON.parse(raw); } catch { throw new Error("The cart service is unavailable. Please make sure the backend server is running."); }
       if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Unable to add this dish.");
       setError(`${result.featured_dish.name} was added to your cart.`);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Unable to add this dish."); }

@@ -159,6 +159,7 @@ mcp_server = MCPServer(
 async def search_restaurants_tool(
     db: AsyncSession,
     *,
+    q: str | None = None,
     city: str | None = None,
     cuisine: str | None = None,
     diet: str | None = None,
@@ -171,7 +172,7 @@ async def search_restaurants_tool(
     offset: int = 0,
 ) -> dict:
     result = await search_restaurants_service(
-        db, city=city, cuisine=cuisine, diet=diet, max_price=max_price,
+        db, q=q, city=city, cuisine=cuisine, diet=diet, max_price=max_price,
         min_rating=min_rating, max_eta=max_eta, latitude=latitude,
         longitude=longitude, limit=limit, offset=offset,
     )

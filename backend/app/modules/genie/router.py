@@ -45,7 +45,11 @@ def parse_prompt(prompt: str) -> tuple[dict[str, str | int], str]:
     query = re.sub(r"\b(vegetarian|vegan|veg|jain|eggetarian|non\s*-?veg|chicken|mutton)\b", "", query)
     for term in (*CUISINES, *CITIES):
         query = query.replace(term, "")
-    query = re.sub(r"\b(find|show|me|something|food|restaurant|restaurants|please|i|want|under|with|no|peanuts|dairy)\b", "", query)
+    query = re.sub(
+        r"\b(find|show|me|something|food|restaurant|restaurants|please|i|want|under|with|no|peanuts|dairy|in|near|around|for|and|or)\b",
+        "",
+        query,
+    )
     return filters, " ".join(query.split())
 
 
@@ -68,7 +72,24 @@ async def genie_search(payload: GenieSearchRequest, db: AsyncSession = Depends(g
     for restaurant in raw_result["restaurants"]:
         menu = await get_menu_tool(db, restaurant["id"])
         dishes = menu.get("dishes", [])
-        featured = max(dishes, key=lambda dish: (dish.get("rating") or 0, -(dish.get("price") or 0)), default=None)
+        eligible = dishes
+        requested_diet = filters.get("diet")
+        if requested_diet == "veg":
+            eligible = [dish for dish in eligible if dish.get("veg_type") == "veg"]
+        elif requested_diet == "jain":
+            eligible = [dish for dish in eligible if dish.get("jain_friendly") is True]
+        elif requested_diet == "eggetarian":
+            eligible = [dish for dish in eligible if dish.get("veg_type") in {"veg", "egg"}]
+        elif requested_diet == "nonveg":
+            eligible = [dish for dish in eligible if dish.get("veg_type") == "nonveg"]
+        if isinstance(filters.get("max_price"), int):
+            eligible = [dish for dish in eligible if dish.get("price", 0) <= filters["max_price"]]
+        if query:
+            matching = [dish for dish in eligible if query in dish.get("name", "").lower()]
+            eligible = matching
+        featured = max(eligible, key=lambda dish: (dish.get("rating") or 0, -(dish.get("price") or 0)), default=None)
+        if featured is None:
+            continue
         recommendations.append(GenieRestaurantResult(
             **restaurant,
             featured_dish=GenieFeaturedDish(id=featured["id"], name=featured["name"], price=featured["price"]) if featured else None,

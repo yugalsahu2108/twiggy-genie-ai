@@ -176,7 +176,7 @@ function Quantity({ item }: { item: Line }) {
     <button type="button" disabled={pending === "load"}
       aria-label={quantity === 1 ? `Remove ${name}` : `Decrease ${name} quantity`}
       onClick={() => request({ line: { ...item, quantity: quantity - 1 }, restaurant: cart!.restaurant_id! })}>−</button>
-    <span aria-live="polite">{quantity}</span>
+    <span aria-live="polite"><b key={quantity}>{quantity}</b></span>
     <button type="button" disabled={pending === "load" || quantity >= 20}
       aria-label={`Increase ${name} quantity`}
       onClick={() => request({ line: { ...item, quantity: quantity + 1 }, restaurant: cart!.restaurant_id! })}>+</button>
@@ -203,7 +203,12 @@ export function CartButton() {
     <button type="button" className="cart-button" onClick={() => {
       if (!sessionStorage.getItem("twiggy_access_token")) return window.location.assign("/login");
       dialog.current?.showModal();
-    }}>Cart <span aria-live="polite">{cart?.item_count ?? (pending ? "…" : error ? "!" : 0)}</span></button>
+    }}>
+      <svg width="18" height="18" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round">
+        <path d="M5 8h14l1.5 13h-17L5 8Z"/><path d="M8 10V6a4 4 0 0 1 8 0v4"/>
+      </svg>
+      Cart <span aria-live="polite"><b key={cart?.item_count}>{cart?.item_count ?? (pending ? "…" : error ? "!" : 0)}</b></span>
+    </button>
     <dialog ref={dialog} className="cart-panel" aria-label="Your cart">
       <div className="menu-bar"><h2>Your cart</h2>
         {pending && pending !== "load" && <small role="status">Saving…</small>}

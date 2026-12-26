@@ -1,4 +1,5 @@
 import { Basket } from "../../cart-controls";
+import StartGroup from "../../group-order/start-group";
 import MenuList, { type Dish } from "./menu-list";
 
 type Menu = { restaurant_name: string; is_open: boolean; dishes: Dish[] };
@@ -28,6 +29,7 @@ export default async function RestaurantPage({ params, searchParams }: {
         <span className={menu.is_open ? "open" : "closed"}>{menu.is_open ? "Open now" : "Closed"}</span>
         <h1>{menu.restaurant_name}</h1>
         <div>{menu.dishes.length} dishes · {menu.is_open ? "Available for delivery" : "Orders paused"}</div>
+        {menu.is_open && <StartGroup restaurant={id} />}
       </header>
       <div className="menu-layout">
         <div id="basket"><Basket restaurant={id} /></div>

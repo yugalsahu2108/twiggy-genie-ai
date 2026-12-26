@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import "./motion.css";
 import { CartProvider } from "./cart-controls";
 
 export const metadata: Metadata = {

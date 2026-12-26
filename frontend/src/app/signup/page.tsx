@@ -2,10 +2,12 @@
 
 import Link from "next/link";
 import { FormEvent, useState } from "react";
+import { useInviteHash } from "../group-order/api";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? `http://${typeof window !== "undefined" ? window.location.hostname : "127.0.0.1"}:8000`;
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "";
 
 export default function SignupPage() {
+  const invite = useInviteHash();
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -51,7 +53,7 @@ export default function SignupPage() {
           {success && <p className="auth-success">{success}</p>}
           <button className="auth-submit" type="submit" disabled={loading}>{loading ? "Creating account..." : "Create account"}</button>
         </form>
-        <p className="auth-footer">Already have an account? <Link href="/login">Log in</Link></p>
+        <p className="auth-footer">Already have an account? <Link href={"/login" + invite}>Log in</Link></p>
       </section>
       <aside className="auth-aside"><div className="genie-orb">✦</div><p className="eyebrow">A BETTER WAY TO ORDER</p><h2>Your food preferences, remembered.</h2><p>Tell Twiggy your diet, allergens, and budget once. Genie keeps them in mind every time you order.</p></aside>
     </main>

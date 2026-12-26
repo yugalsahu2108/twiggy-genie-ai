@@ -199,9 +199,11 @@ async def get_menu_tool(db: AsyncSession, restaurant_id: str) -> dict:
     }
 
 
-async def add_to_cart_tool(db: AsyncSession, user_id: UUID, dish_id: str, quantity: int = 1) -> dict:
+async def add_to_cart_tool(
+    db: AsyncSession, user_id: UUID, dish_id: str, quantity: int = 1, *, commit: bool = True,
+) -> dict:
     result = await add_item_to_cart(
-        db, user_id, AddCartItemRequest(dish_id=dish_id, quantity=quantity)
+        db, user_id, AddCartItemRequest(dish_id=dish_id, quantity=quantity), commit=commit
     )
     return result.model_dump(mode="json")
 

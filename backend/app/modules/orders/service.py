@@ -110,6 +110,8 @@ async def place_user_order(
         for item in cart.items
     )
     total_amount = calculate_order_totals(subtotal).total
+    if total_amount != confirmation.total_amount:
+        raise HTTPException(409, "Prices changed. Review a new order preview.")
 
     prep_minutes = max(
         item.dish.prep_minutes

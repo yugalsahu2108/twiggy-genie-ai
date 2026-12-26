@@ -1,0 +1,78 @@
+/* Shared interaction feedback. Animate individual elements so sticky controls stay put. */
+:root { --ease-out: cubic-bezier(.2,.75,.25,1); --spring: cubic-bezier(.2,.85,.32,1.35); }
+:where(button,a,select,summary):focus-visible { outline: 3px solid #9871ed; outline-offset: 4px; }
+:where(button,a,select,input,textarea), .search-box, .order-card, .menu-list article {
+  transition: color .18s, background-color .18s, border-color .18s, box-shadow .2s, translate .22s var(--ease-out), scale .18s var(--ease-out);
+}
+.nav-links a { position: relative; }
+.nav-links a::after {
+  content: ""; position: absolute; height: 2px; left: 0; right: 0; bottom: -7px;
+  border-radius: 4px; background: #744ad8; scale: 0 1; transition: scale .22s var(--ease-out);
+}
+.nav-links a.active::after, .nav-links a:hover::after { scale: 1; }
+.nav-links a:hover, .nav-links a.active, .text-button:hover { color: #5834ad; }
+.mode-tab span, .floating-genie span, .genie-orb, .hero-genie > span:last-child, .food-photo img {
+  transition: scale .44s var(--ease-out), rotate .4s var(--ease-out), translate .4s var(--ease-out);
+}
+@media (max-width: 800px) { .nav-links a::after { bottom: 5px; } }
+@media (hover: hover) {
+  :is(.auth-submit,.login-button,.cart-button,.search-box button,.floating-genie,.hero-genie,.cart-checkout,.genie-pick button,.checkout-confirm,.genie-suggestion):not(:disabled):hover {
+    translate: 0 -2px; box-shadow: 0 8px 22px #5330b72e;
+  }
+  .mode-tab:hover span { scale: 1.1; rotate: -8deg; }
+  .hero-genie:hover .genie-orb, .floating-genie:hover span { rotate: 45deg; }
+  .hero-genie:hover > span:last-child { translate: 2px -2px; }
+  .category-card:hover .food-photo img { scale: 1.12; rotate: 5deg; }
+  .restaurant-card:hover .food-photo img { scale: 1.065; }
+  .restaurant-grid a:hover, .collection-card:hover { translate: 0 -4px; box-shadow: 0 14px 32px #37176f19; }
+  .collection-card:hover { box-shadow: inset 0 -120px 95px #1f163bdd, 0 14px 32px #37176f19; }
+  .menu-list article:hover { background: #f5f1ff; box-shadow: 0 0 0 5px #f5f1ff; border-radius: 12px; }
+  .genie-close:hover { background: #eee7ff; color: #4324a2; }
+  .genie-result a:hover b { color: #6041c4; }
+  .order-card:hover { border-color: #d2c3f7; box-shadow: 0 15px 38px #36137110; }
+}
+button:enabled:active, .cart-checkout:active { scale: .96; }
+.cart-button b, .quantity span b { display: inline-block; }
+@keyframes reveal { from { opacity: 0; translate: 0 12px; } }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes draw { from { scale: 0 1; } }
+@keyframes pop { 0% { scale: .72; opacity: 0; } 60% { scale: 1.13; } 100% { scale: 1; opacity: 1; } }
+@keyframes photo-in { from { scale: 1.065; opacity: .5; } }
+@keyframes flicker-star { 0%,100% { scale: 1; } 50% { scale: .8; rotate: 10deg; } }
+@keyframes shimmer { to { background-position: -100% 0; } }
+@keyframes panel-in { from { opacity: 0; translate: 0 20px; scale: .966; } }
+@keyframes speak { from { scale: 1 .3; } to { scale: 1; } }
+@keyframes ping { from { box-shadow: 0 0 0 0 #6943d361; } to { box-shadow: 0 0 0 9px #6943d300; } }
+@media (prefers-reduced-motion: no-preference) {
+  .hero-copy > *, .category-card, .menu-page .restaurant-banner, .checkout-card,
+  .auth-card, .auth-aside, .profile-card, .orders-heading, .order-card, .order-success,
+  .collections-hero, .dine-hero, .collection-card { animation: reveal .48s var(--ease-out) backwards; }
+  .hero-copy h1, .category-card:nth-child(2), .collection-card:nth-child(2), .checkout-card:nth-child(2) { animation-delay: .06s; }
+  .hero-copy .hero-description, .category-card:nth-child(3), .collection-card:nth-child(3) { animation-delay: .11s; }
+  .hero-copy .search-box, .category-card:nth-child(4) { animation-delay: .16s; }
+  .category-card:nth-child(5) { animation-delay: .21s; }
+  .category-card:nth-child(6) { animation-delay: .26s; }
+  .hero-feast img { animation: photo-in .8s var(--ease-out); }
+  .hero-genie { animation: panel-in .55s .24s var(--spring) backwards; }
+  .hero em::after { animation: draw .58s .32s var(--ease-out) backwards; }
+  .hero-stars { animation: flicker-star 3.4s ease-in-out 2; }
+  .restaurant-placeholder i { animation: shimmer 1.55s linear infinite; }
+  .cart-panel[open], .genie-overlay[open] .genie-chat { animation: panel-in .33s var(--ease-out); }
+  .cart-panel[open]::backdrop, .genie-overlay[open]::backdrop { animation: fade-in .23s; }
+  .genie-chat { transform-origin: bottom right; }
+  .genie-welcome, .genie-message.incoming .genie-bubble, .genie-answer, .genie-progress, .genie-success,
+  .genie-trace-list, .genie-live-trace span, .genie-tracking-status, .dish-warning { animation: reveal .26s var(--ease-out); }
+  .voice-wave i { animation: speak .38s ease-in-out infinite alternate; }
+  .voice-wave i:nth-child(2n) { animation-delay: -.22s; }
+  .voice-wave i:nth-child(3) { animation-delay: -.33s; }
+  .cart-button b, .quantity span b, .genie-welcome-icon { animation: pop .36s var(--ease-out); }
+  .tracking-step i, .tracking-step::before { transition: background-color .4s, border-color .4s; }
+  .tracking-step.active:has(+ .tracking-step:not(.active)) i, .mic-button[aria-pressed=true] { animation: ping 1.6s ease-out infinite; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after, *::backdrop { animation: none !important; transition: none !important; }
+  button:enabled:active, a:active, button:hover, a:hover, select:hover, .menu-link, .food-photo img, .mode-tab span, .floating-genie span, .genie-orb {
+    translate: none !important; scale: none !important; rotate: none !important; transform: none !important;
+  }
+}

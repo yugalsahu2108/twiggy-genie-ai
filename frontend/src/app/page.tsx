@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
+import { FoodPhoto, RestaurantLoading } from "./food-photo";
 import { CartButton } from "./cart-controls";
 import GenieChat from "./genie-chat";
 
@@ -61,7 +63,7 @@ export default function HomePage() {
   }
 
   function showResults() {
-    document.getElementById("restaurants")?.scrollIntoView({ behavior: "smooth" });
+    document.getElementById("restaurants")?.scrollIntoView();
   }
 
   function openGenie() {
@@ -85,43 +87,68 @@ export default function HomePage() {
       <nav className="navbar">
         <div className="brand-mark">T</div><span className="brand-name">Twiggy</span>
         <div className="nav-links"><a className="active" href="#discover">Discover</a><Link href="/orders">Orders</Link><Link href="/profile">Profile</Link></div>
-        <a className="location-pill" href="#restaurants">{options.city || "All cities"}<span aria-hidden="true">⌄</span></a>
+        <label className="location-pill">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.8"/></svg>
+          <select aria-label="Choose delivery city" value={options.city || ""} onChange={e => update({ city: e.target.value })}>
+            <option value="">All cities</option>
+            {cities.map(city => <option key={city}>{city}</option>)}
+          </select>
+          <span aria-hidden="true" />
+        </label>
         {loggedIn ? <button className="login-button" type="button" onClick={logout}>Log out</button> : <Link className="login-button" href="/login">Log in</Link>}
         <CartButton />
       </nav>
 
-      <div className="mode-tabs" role="tablist" aria-label="Twiggy modes">
-        <button className="mode-tab active" type="button"><span>🛵</span><b>Delivery</b><small>Fast food at home</small></button>
-        <Link className="mode-tab" href="/dine-out"><span>🍽️</span><b>Dine out</b><small>Discover places nearby</small></Link>
-        <button className="mode-tab" type="button" onClick={openGenie}><span>✦</span><b>Genie</b><small>Order by asking</small></button>
-      </div>
+      <nav className="mode-tabs" aria-label="Twiggy modes">
+        <a className="mode-tab active" aria-current="page" href="#discover">
+          <span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="17" r="3"/><circle cx="19" cy="17" r="3"/><path d="M3 13h8l2 4h2l3-5-2-7h-3M2 9h8V5H2zM17 8h3"/></svg></span>
+          <b>Delivery</b><small>Order to your door</small>
+        </a>
+        <Link className="mode-tab" href="/dine-out">
+          <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3v5a3 3 0 0 0 6 0V3M7 3v18M19 21V3q-5 3-5 11h5"/></svg></span>
+          <b>Dine out</b><small>Discover places nearby</small>
+        </Link>
+        <button className="mode-tab" type="button" onClick={openGenie}><span aria-hidden="true">✦</span><b>Genie</b><small>Order by asking</small></button>
+      </nav>
 
       <section className="hero" id="discover">
         <div className="hero-copy">
-          <p className="eyebrow">YOUR FOOD, YOUR WAY</p><h1>What are you craving today?</h1>
-          <p className="hero-description">Browse restaurants the usual way, or ask Genie to find the perfect order for you.</p>
+          <p className="eyebrow">YOUR FOOD, YOUR WAY</p>
+          <h1>What are you<br /><em>craving</em> today?</h1>
+          <p className="hero-description">Find a favourite nearby or let Genie pick something for you.</p>
           <form className="search-box" onSubmit={event => {
             event.preventDefault();
             update({ q: query.trim() });
             showResults();
           }}>
-            <span aria-hidden="true">⌕</span>
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="10" cy="10" r="7"/><path d="m15.5 15.5 5 5"/></svg>
             <input aria-label="Search restaurants and dishes" type="search" maxLength={150}
               value={query} onChange={event => setQuery(event.target.value)} placeholder="Search restaurants or dishes" />
             <button type="submit">Search</button>
           </form>
         </div>
-        <div className="genie-card"><div className="genie-orb">✦</div><p className="eyebrow">MEET GENIE</p><h2>Order by simply asking.</h2><p>“Find something spicy under ₹300, no peanuts, ready in 30 minutes.”</p><button className="genie-button" type="button" onClick={openGenie}>Ask Genie <span>→</span></button></div>
+        <div className="hero-art">
+          <div className="hero-feast"><Image src="/images/food-spread.png" alt="" fill preload sizes="(max-width: 760px) 100vw, 560px" /></div>
+          <svg className="hero-stars" viewBox="0 0 78 88" aria-hidden="true">
+            <path fill="#ffc35d" d="M29 6Q32 32 57 36Q32 40 29 68Q26 40 1 36Q26 32 29 6"/>
+            <path fill="#fff" d="M62 52Q64 64 76 67Q64 69 62 82Q60 69 48 67Q60 64 62 52"/>
+          </svg>
+          <button type="button" className="hero-genie" onClick={openGenie}>
+            <span className="genie-orb" aria-hidden="true">✦</span>
+            <span><b>Ask Genie</b><small>“What should I eat now?”</small></span>
+            <span aria-hidden="true">↗</span>
+          </button>
+        </div>
       </section>
 
       <section className="category-section" aria-label="Browse by cuisine">
         <div className="section-heading compact"><h2>What sounds good?</h2></div>
         <div className="category-strip">
-          {cuisines.slice(0, 6).map((name, i) => (
+          {cuisines.slice(0, 6).map(name => (
             <button key={name} className={options.cuisine === name ? "category-card selected" : "category-card"}
               aria-pressed={options.cuisine === name}
               onClick={() => { update({ cuisine: options.cuisine === name ? "" : name }); showResults(); }}>
-              <span aria-hidden="true" className="category-icon">{["🍛","🥞","🫓","🍜","🥗","🍰"][i]}</span>
+              <FoodPhoto cuisine={name} small />
               {name}
             </button>
           ))}
@@ -161,7 +188,7 @@ export default function HomePage() {
             {options.latitude ? "Remove location" : "Use my location for delivery ETA"}
           </button>
         </p>
-        {searching ? <p role="status">Finding open restaurants…</p> : error ?
+        {searching ? <RestaurantLoading /> : error ?
           <p role="alert">{error} <button className="text-button" onClick={() => setRetry(n => n + 1)}>Retry</button></p> :
           <>
             {!restaurants.length && <p role="status">No matches. Try a different dish or clear filters.</p>}
@@ -169,6 +196,7 @@ export default function HomePage() {
               {restaurants.slice(0, pageSize).map(r => (
                 <Link className={`restaurant-card restaurant-info ${r.cuisine.toLowerCase().replace(/\s+/g, "-")}`} key={r.id} prefetch={false}
                   href={{ pathname: `/restaurants/${encodeURIComponent(r.id)}`, query: options.q ? { q: options.q } : {} }}>
+                  <FoodPhoto cuisine={r.cuisine} />
                   <div className="restaurant-title-row"><h3>{r.name}</h3><strong>★ {r.rating.toFixed(1)}</strong></div>
                   <p>{r.cuisine} · {r.city}</p>
                   <small>{r.min_dish_price != null && `From ₹${r.min_dish_price} · `}

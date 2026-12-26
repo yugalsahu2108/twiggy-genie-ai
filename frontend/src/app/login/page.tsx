@@ -2,10 +2,12 @@
 
 import Link from "next/link";
 import { FormEvent, useState } from "react";
+import { useInviteHash } from "../group-order/api";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? `http://${typeof window !== "undefined" ? window.location.hostname : "127.0.0.1"}:8000`;
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "";
 
 export default function LoginPage() {
+  const invite = useInviteHash();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -29,7 +31,7 @@ export default function LoginPage() {
       }
 
       sessionStorage.setItem("twiggy_access_token", data.access_token);
-      window.location.href = "/";
+      window.location.replace(invite ? "/group-order" + invite : "/");
     } catch (loginError) {
       setError(loginError instanceof Error ? loginError.message : "Unable to log in.");
     } finally {
@@ -56,7 +58,7 @@ export default function LoginPage() {
           <button className="auth-submit" type="submit" disabled={loading}>{loading ? "Logging in..." : "Log in"}</button>
         </form>
 
-        <p className="auth-footer">New to Twiggy? <Link href="/signup">Create an account</Link></p>
+        <p className="auth-footer">New to Twiggy? <Link href={"/signup" + invite}>Create an account</Link></p>
       </section>
       <aside className="auth-aside"><div className="genie-orb">✦</div><p className="eyebrow">YOUR PERSONAL FOOD ASSISTANT</p><h2>Tell Genie what you feel like eating.</h2><p>Diet preferences, allergies, budget, and your cart stay in sync while you order.</p></aside>
     </main>

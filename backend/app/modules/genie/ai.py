@@ -2,13 +2,17 @@ import asyncio
 import json
 import logging
 import re
+import time
 from difflib import SequenceMatcher
+from email.utils import parsedate_to_datetime
+from math import ceil
 from typing import Any, Literal
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.config import settings
+from app.modules.genie.schemas import GenieRecommendationInput
 
 
 logger = logging.getLogger(__name__)
@@ -82,7 +86,8 @@ class GenieAction(BaseModel):
         "search", "add_to_cart", "preview_order", "confirm_order", "track_order",
         "cancel_order", "change_quantity", "swap_dish", "remove_from_cart", "clear_cart", "usual", "order_history", "conversation",
     ] = "search"
-    selection: Literal["first", "highest_rating", "named"] | None = None
+    selection: Literal["first", "last", "highest_rating", "cheapest", "named"] | None = None
+    position: int | None = Field(default=None, ge=1, le=20)
     dish_name: str = ""
     replacement: str = ""
     quantity: int | None = Field(default=None, ge=1, le=20)
@@ -90,22 +95,29 @@ class GenieAction(BaseModel):
     clear_before: bool = False
     order_id: str = ""
     restaurant_name: str = ""
-    message: str = ""
+    message: str = Field(default="", max_length=900)
+    provider: str = Field(default="local", exclude=True)
 
 
 ACTION_TOOL = {
     "type": "function",
     "function": {
         "name": "genie_action",
-        "description": "Classify the user's food ordering request into one action. Preserve conversation context.",
+        "description": "Choose one action. For conversation, also write the actual reply in message.",
         "parameters": {
             "type": "object",
             "properties": {
                 "action": {"type": "string", "enum": ["search", "add_to_cart", "preview_order", "confirm_order", "track_order", "cancel_order", "change_quantity", "swap_dish", "remove_from_cart", "clear_cart", "usual", "order_history", "conversation"]},
-                "selection": {"type": "string", "enum": ["first", "highest_rating", "named"]},
+                "selection": {"type": "string", "enum": ["first", "last", "highest_rating", "cheapest", "named"]},
+                "position": {"type": "integer", "minimum": 1, "maximum": 20,
+                             "description": "One-based card number only when the user refers to a position."},
                 "dish_name": {"type": "string"}, "replacement": {"type": "string"},
                 "quantity": {"type": "integer", "minimum": 1, "maximum": 20}, "rating": {"type": "number", "minimum": 0, "maximum": 5}, "clear_before": {"type": "boolean"},
-                "order_id": {"type": "string"}, "restaurant_name": {"type": "string"}, "message": {"type": "string"},
+                "order_id": {"type": "string"}, "restaurant_name": {"type": "string"},
+                "message": {
+                    "type": "string",
+                    "description": "For conversation only. A short, direct answer or one clarification in the user's language.",
+                },
             },
             "required": ["action"],
         },
@@ -113,14 +125,139 @@ ACTION_TOOL = {
 }
 
 
+ACTION_INSTRUCTIONS = (
+    "You are Genie, Twiggy's AI food assistant. Call genie_action once for the latest user turn. "
+    "Understand informal English, Hindi and Romanized Hinglish, including spelling variations. "
+    "Use previous turns only to resolve references. Never repeat an earlier action on a new question. "
+    "Choose conversation for small talk, identity, explanations, how-to questions and general questions. "
+    "For conversation you MUST supply message with your actual answer in 1-3 short sentences. "
+    "Mirror the latest user's language and script, including Romanized Hinglish. Answer the question "
+    "directly without a generic request for food preferences. If unclear, ask one specific question. "
+    "You can help find food, change a cart, preview checkout, and track orders. Support includes "
+    "voice input and playback in compatible browsers and group orders from a restaurant menu. "
+    "Never claim a cart or order change, quote live availability, prices, or user records in conversation. "
+    "Never give medical or allergy guarantees. Use search for food discovery and changes to search filters. "
+    "Use order_history for past orders or counts, track_order for status, usual for favourites. "
+    "Only select cart edits or cancellation for an explicit request to perform that action. "
+    "For a request to order or pick a displayed recommendation use add_to_cart, which also previews checkout. "
+    "Extract all requested constraints independently: position, exact restaurant rating, selection "
+    "(cheapest or highest_rating), quantity, and any explicitly named dish or restaurant. "
+    "For 'two of the third one rated 4.6' use quantity=2, position=3 and rating=4.6. "
+    "Do not infer a position from rank, rating or quantity. Never invent a name or use a pronoun as a name. "
+    "A request to compare options or find more food is not permission to add. "
+    "Use preview_order for checkout. Only an explicit yes or haan after a preview can confirm. "
+    "Orders above 2000 INR need a second confirmation. Omit message for non-conversation actions."
+)
+
+
+def _providers():
+    return (
+        ("gemini", settings.GEMINI_API_KEY, settings.GEMINI_MODEL,
+         "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"),
+        ("groq", settings.GROQ_API_KEY, settings.GROQ_MODEL,
+         "https://api.groq.com/openai/v1/chat/completions"),
+        ("openrouter", settings.OPENROUTER_API_KEY, settings.OPENROUTER_MODEL,
+         "https://openrouter.ai/api/v1/chat/completions"),
+    )
+
+
+# The configured API keys are shared by all chats in this worker. Keep only
+# a monotonic deadline and the next backoff interval per provider/model.
+_cooldowns: dict[tuple[str, str], tuple[float, int]] = {}
+
+
+def _retry_seconds(header: str, default: int) -> int:
+    try:
+        if header.isdecimal():
+            return max(1, int(header))
+        if header:
+            return max(1, ceil(parsedate_to_datetime(header).timestamp() - time.time()))
+    except (ValueError, TypeError, OverflowError, OSError):
+        pass
+    return default
+
+
+class ProviderTurn:
+    """Share rate limits across action selection and search for one message."""
+
+    def __init__(self):
+        self.blocked: set[tuple[str, str]] = set()
+        self.local_search = False
+
+    def available(self):
+        for name, secret, model, url in _providers():
+            key = secret.get_secret_value().strip() if secret else ""
+            if not key or key.startswith("your_"):
+                continue
+            provider = (name, model)
+            deadline, _ = _cooldowns.get(provider, (0, 60))
+            if provider in self.blocked or deadline > time.monotonic():
+                self.blocked.add(provider)
+                continue
+            yield name, key, model, url
+
+    def failed(self, stage: str, name: str, model: str, exc: Exception) -> None:
+        # Never log the request, credentials or raw response body.
+        if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429:
+            provider = (name, model)
+            self.blocked.add(provider)
+            now = time.monotonic()
+            deadline, backoff = _cooldowns.get(provider, (0, 60))
+            delay = _retry_seconds(exc.response.headers.get("Retry-After", "").strip(), backoff)
+            if deadline <= now:
+                _cooldowns[provider] = (now + delay, min(backoff * 2, 900))
+            elif exc.response.headers.get("Retry-After"):
+                # Concurrent requests may only extend the existing cooldown.
+                _cooldowns[provider] = (max(deadline, now + delay), backoff)
+            logger.warning("Genie %s provider=%s rate limited (429), cooldown=%ds",
+                           stage, name, ceil(_cooldowns[provider][0] - now))
+            return
+        reason = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else type(exc).__name__
+        logger.warning("Genie %s provider=%s failed (%s)", stage, name, reason)
+
+    def succeeded(self, name: str, model: str) -> None:
+        provider = (name, model)
+        if provider in _cooldowns and _cooldowns[provider][0] <= time.monotonic():
+            del _cooldowns[provider]
+
+
+def _read_action(data: dict) -> GenieAction:
+    message = data["choices"][0]["message"]
+    calls = message["tool_calls"]
+    if len(calls) != 1 or calls[0]["function"]["name"] != "genie_action":
+        raise ValueError("Expected a single Genie action")
+    action = GenieAction.model_validate_json(calls[0]["function"]["arguments"], strict=True)
+    if "action" not in action.model_fields_set:
+        raise ValueError("Missing action")
+    if action.action == "conversation":
+        # Some providers put the final answer beside the tool call.
+        answer = action.message.strip() or message.get("content")
+        if not isinstance(answer, str) or not answer.strip() or len(answer) > 900:
+            raise ValueError("Missing conversation reply")
+        action.message = answer.strip()
+    return action
+
+
+def is_how_to(prompt: str) -> bool:
+    return bool(re.search(
+        r"\b(?:how (?:do i|can i|does|to)|how would i|kaise|kaisey|कैसे)\b",
+        prompt.lower(),
+    ))
+
+
 def _fallback_action(prompt: str) -> GenieAction:
     text = prompt.lower().strip()
-    if re.fullmatch(r"(?:yes|confirm|yes please|okay|ok)", text):
+    if is_how_to(text) or re.match(r"^(?:who|why|what (?:are|does|can you do)|"
+                                   r"a+p|tum|tu|kyun|kyu|kaun|kon|koun|a+pka|tumhara)\b", text):
+        return GenieAction(action="conversation")
+    if re.fullmatch(r"(?:yes|confirm|yes please)", text):
         return GenieAction(action="confirm_order")
     if re.search(r"\b(?:checkout|check out|preview (?:my )?(?:cart|order)|place (?:my )?order|order now)\b", text):
         return GenieAction(action="preview_order")
     if re.search(r"\b(?:track|status|where).*\border\b", text):
         return GenieAction(action="cancel_order" if "cancel" in text else "track_order")
+    if re.match(r"^(?:what is|what's|can you explain|tell me about)\b", text):
+        return GenieAction(action="conversation")
     if re.search(r"\b(?:how many|number of|list|show|count).*(?:orders?|past orders?|order history)\b", text):
         return GenieAction(action="order_history")
     if re.search(r"\b(?:what|which).*(?:ordered|bought|purchased)\b|\b(?:recent|latest|last)\s+orders?\b", text):
@@ -154,37 +291,75 @@ def _fallback_action(prompt: str) -> GenieAction:
     return GenieAction(action="search")
 
 
-async def interpret_action(prompt: str, context: list[str] | None = None) -> GenieAction:
+async def interpret_action(
+    prompt: str,
+    context: list[str] | None = None,
+    recommendations: list[GenieRecommendationInput] | None = None,
+    replies: list[str] | None = None,
+    recent_cart_edit: bool = False,
+    providers: ProviderTurn | None = None,
+    awaiting_choice: bool = False,
+) -> GenieAction:
     # Keep deterministic account-history questions out of the provider's
     # broader tracking classification.
-    if re.search(r"\b(?:how many|number of|list|show|count).*(?:orders?|past orders?|order history)\b|\b(?:what|which).*(?:ordered|bought|purchased)\b|\b(?:recent|latest|last)\s+orders?\b", prompt.lower()):
+    explain = is_how_to(prompt)
+    if not explain and re.search(r"\b(?:how many|number of|list|show|count).*\borders?\b|\b(?:what|which).*(?:ordered|bought|purchased)\b|\b(?:recent|latest|last)\s+orders?\b", prompt.lower()):
         return GenieAction(action="order_history")
-    prior = [item.strip() for item in (context or []) if item.strip()]
-    effective = "\n".join([*(f"Earlier user request: {item}" for item in prior), f"Latest user request: {prompt}"])
-    providers = (
-        (settings.GEMINI_API_KEY, settings.GEMINI_MODEL, "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"),
-        (settings.GROQ_API_KEY, settings.GROQ_MODEL, "https://api.groq.com/openai/v1/chat/completions"),
-        (settings.OPENROUTER_API_KEY, settings.OPENROUTER_MODEL, "https://openrouter.ai/api/v1/chat/completions"),
-    )
-    messages = [{"role": "system", "content": "Classify the latest request using the full conversation. Use search for food discovery, add_to_cart for choosing a recommendation, preview_order for checkout, and confirm_order only when the user confirms a preview. Use conversation for greetings or general questions."}, {"role": "user", "content": effective}]
-    async with httpx.AsyncClient(timeout=5) as client:
-        for secret, model, url in providers:
-            key = secret.get_secret_value().strip() if secret else ""
-            if not key or key.startswith("your_"):
-                continue
+    messages = [{"role": "system", "content": ACTION_INSTRUCTIONS}]
+    if recommendations:
+        # Only numeric card metadata goes to the model. Match untrusted menu
+        # and restaurant names locally and keep dish IDs out of model output.
+        cards = [
+            {"position": i, "rating": round(item.rating, 1), "price_inr": item.price}
+            for i, item in enumerate(recommendations, 1)
+        ]
+        messages[0]["content"] += " Latest displayed options in order: " + json.dumps(cards)
+        if awaiting_choice:
+            messages[0]["content"] += " The user was asked which option to add. A specific choice answers that question."
+    else:
+        messages[0]["content"] += " There are no recommendations yet. Search for requested dishes first."
+    if recent_cart_edit:
+        messages[0]["content"] += (
+            " A dish was previously added to the cart. When the user asks to proceed with it, "
+            "choose preview_order. Do not search again or add a duplicate. A new dish request "
+            "still needs its own search or selection."
+        )
+    if explain:
+        messages[0]["content"] += " This is a how-to question. Choose conversation and explain the steps."
+    for index, turn in enumerate(context or []):
+        messages.append({"role": "user", "content": turn})
+        if replies and index < len(replies) and replies[index]:
+            messages.append({"role": "assistant", "content": replies[index]})
+    messages.append({"role": "user", "content": prompt})
+    providers = providers or ProviderTurn()
+    async with httpx.AsyncClient(timeout=7) as client:
+        for name, key, model, url in providers.available():
             try:
-                response = await client.post(url, headers={"Authorization": f"Bearer {key}"}, json={"model": model, "messages": messages, "tools": [ACTION_TOOL], "tool_choice": "required"})
-                response.raise_for_status()
-                calls = response.json()["choices"][0]["message"]["tool_calls"]
-                return GenieAction.model_validate_json(calls[0]["function"]["arguments"], strict=True)
-            except (httpx.HTTPError, TimeoutError, ValueError, TypeError, KeyError, IndexError):
+                async with asyncio.timeout(7):
+                    response = await client.post(
+                        url, headers={"Authorization": f"Bearer {key}"},
+                        json={"model": model, "messages": messages, "tools": [ACTION_TOOL], "tool_choice": "required"},
+                    )
+                    response.raise_for_status()
+                    action = _read_action(response.json())
+                    if explain and action.action != "conversation":
+                        raise ValueError("How-to requests cannot execute actions")
+            except (httpx.HTTPError, TimeoutError, ValueError, TypeError, KeyError, IndexError) as exc:
+                providers.failed("action", name, model, exc)
                 continue
+            providers.succeeded(name, model)
+            action.provider = name
+            logger.info("Genie action provider=%s action=%s", name, action.action)
+            return action
+    logger.info("Genie action provider=local")
     return _fallback_action(prompt)
 
 
 def _normalize_intent(intent: GenieIntent) -> GenieIntent:
     query = normalize_food_language(intent.query)
     query = re.sub(r"\b(vegetarian|vegan|veg|jain|eggetarian|non[ -]?veg(?:etarian)?)\b", "", query)
+    query = re.sub(r"\b(?:a|an|the|that|arrive|arrives|ready|minutes?|light|lunch|dinner|breakfast|meal|food|something|anything|nice|good|tasty|spicy|please|office|order)\b", "", query)
+    query = re.sub(r"\b(?:for\s+)?(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+)\b", "", query)
     query = re.sub(r"\b(under|below|less than|within)\s*₹?\s*\d+\b", "", query)
     query = re.sub(r"\b(?:ready|delivery|in)\s*(?:under|within)?\s*\d+\s*(?:min|minute)s?\b", "", query)
     return intent.model_copy(update={"query": " ".join(query.split())})
@@ -227,7 +402,7 @@ def _fallback_intent(prompt: str) -> GenieIntent:
     query = re.sub(r"\b(vegetarian|vegan|veg|jain|eggetarian|non[ -]?veg(?:etarian)?)\b", "", query)
     for term in (*cuisines, *cities):
         query = query.replace(term, "")
-    query = re.sub(r"\b(find|show|me|something|food|restaurant|restaurants|please|i|want|to|eat|under|with|no|peanuts|dairy|in|near|around|for|and|or|any|other|place|places|somewhere|anywhere|city)\b", "", query)
+    query = re.sub(r"\b(a|an|the|that|arrive|arrives|ready|minutes?|find|show|me|something|anything|food|restaurant|restaurants|please|i|want|to|eat|under|with|no|peanuts|dairy|in|near|around|for|and|or|any|other|place|places|somewhere|anywhere|city|light|lunch|dinner|breakfast|meal|nice|good|tasty|spicy|office|order|one|two|three|four|five|six|seven|eight|nine|ten)\b", "", query)
     return _normalize_intent(GenieIntent(query=" ".join(query.split()), **filters))
 
 
@@ -276,18 +451,12 @@ def _read_search_call(data: dict) -> GenieIntent:
     return intent
 
 
-async def interpret_prompt(prompt: str, context: list[str] | None = None, emit=None) -> GenieIntent:
+async def interpret_prompt(
+    prompt: str, context: list[str] | None = None, emit=None, providers: ProviderTurn | None = None,
+) -> GenieIntent:
     """Fail over only during planning. The router executes the validated search once."""
     prior_turns = [correct_food_spelling(turn.strip()) for turn in (context or []) if turn.strip()]
     effective_prompt = "\n".join([*(f"Earlier user request: {turn}" for turn in prior_turns), f"Latest user request: {prompt}"])
-    providers = (
-        ("gemini", settings.GEMINI_API_KEY, settings.GEMINI_MODEL,
-         "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"),
-        ("groq", settings.GROQ_API_KEY, settings.GROQ_MODEL,
-         "https://api.groq.com/openai/v1/chat/completions"),
-        ("openrouter", settings.OPENROUTER_API_KEY, settings.OPENROUTER_MODEL,
-         "https://openrouter.ai/api/v1/chat/completions"),
-    )
     messages = [
         {"role": "system", "content": (
             "Call search_restaurants once. Preserve explicit dietary, location, time and "
@@ -298,11 +467,9 @@ async def interpret_prompt(prompt: str, context: list[str] | None = None, emit=N
         )},
         {"role": "user", "content": effective_prompt},
     ]
+    providers = providers or ProviderTurn()
     async with httpx.AsyncClient(timeout=5) as client:
-        for name, secret, model, url in providers:
-            key = secret.get_secret_value().strip() if secret else ""
-            if not key or key.startswith("your_"):
-                continue
+        for name, key, model, url in providers.available():
             try:
                 async with asyncio.timeout(5):
                     body = {"model": model, "messages": messages, "tools": [SEARCH_TOOL], "tool_choice": "required"}
@@ -332,12 +499,12 @@ async def interpret_prompt(prompt: str, context: list[str] | None = None, emit=N
                                             emit(f"{name} · receiving search parameters ({len(function['arguments'])} characters)")
                         intent = _read_search_call({"choices": [{"message": {"tool_calls": [{"function": function}]}}]})
             except (httpx.HTTPError, TimeoutError, ValueError, TypeError, KeyError, IndexError) as exc:
-                # Avoid logging credentials, user prompts or raw model output.
-                reason = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else type(exc).__name__
-                logger.warning("Genie provider %s failed (%s)", name, reason)
+                providers.failed("search", name, model, exc)
                 continue
+            providers.succeeded(name, model)
             logger.info("Genie search provider=%s", name)
             return intent
 
+    providers.local_search = True
     logger.info("Genie search provider=local")
     return _local_search([*prior_turns, prompt])

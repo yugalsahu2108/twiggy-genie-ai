@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useCart } from "../cart-controls";
+import OrderSwoosh from "../order-swoosh";
 
 type Profile = {
   full_name: string | null; city: string; address: string | null;
@@ -100,7 +101,8 @@ export default function CheckoutPage() {
   if (loading) return <main className="checkout-page"><div className="checkout-skeleton">Preparing your checkout…</div></main>;
   if (order) return (
     <main className="checkout-page"><section className="order-success">
-      <div className="success-mark">✓</div><p className="eyebrow">ORDER CONFIRMED</p>
+      <OrderSwoosh />
+      <p className="eyebrow">ORDER CONFIRMED</p>
       <h1>Your food is on its way.</h1>
       <p>Order #{order.id.slice(0, 8)} · Estimated delivery in {order.eta_minutes} minutes.</p>
       <Link className="auth-submit" href="/orders">Track your order</Link>

@@ -21,7 +21,7 @@ async def get_confirmation_for_user(
             OrderConfirmation.used_at.is_(None),
             OrderConfirmation.invalidated_at.is_(None),
             OrderConfirmation.expires_at > datetime.now(timezone.utc),
-        )
+        ).with_for_update()
     )
 
     return result.scalar_one_or_none()

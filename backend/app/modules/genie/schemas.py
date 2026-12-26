@@ -2,11 +2,12 @@ from typing import Annotated
 
 from pydantic import BaseModel, Field
 
+from app.modules.confirmation.schemas import OrderPreviewResponse
 from app.modules.restaurants.schemas import RestaurantSearchResult
 
 
 class GenieSearchRequest(BaseModel):
-    prompt: str = Field(min_length=2, max_length=300)
+    prompt: str = Field(min_length=1, max_length=300)
     context: list[Annotated[str, Field(max_length=300)]] = Field(default_factory=list, max_length=8)
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)
@@ -25,12 +26,16 @@ class GenieSearchResponse(BaseModel):
 
 
 class GenieRecommendationInput(BaseModel):
-    id: str
-    name: str
-    rating: float = 0
+    id: str = Field(min_length=1, max_length=10)
+    name: str = Field(max_length=150)
+    restaurant_name: str = Field(default="", max_length=150)
+    rating: float = Field(default=0, ge=0, le=5)
+    price: int | None = Field(default=None, ge=0)
 
 
 class GenieAgentRequest(GenieSearchRequest):
+    # Optional, aligned with context. Only conversational answers belong here.
+    replies: list[Annotated[str, Field(max_length=900)]] = Field(default_factory=list, max_length=8)
     recommendations: list[GenieRecommendationInput] = Field(default_factory=list, max_length=20)
     state: dict[str, str] = Field(default_factory=dict, max_length=8)
 
@@ -38,6 +43,10 @@ class GenieAgentRequest(GenieSearchRequest):
 class GenieAgentResponse(BaseModel):
     reply: str
     action: str
+    placed_order_id: str | None = None
+    cart_updated: bool = False
+    preview: OrderPreviewResponse | None = None
+    preview_restaurant: str | None = None
     trace: list[str] = Field(default_factory=list)
     filters: dict[str, str | int | float] = Field(default_factory=dict)
     restaurants: list["GenieRestaurantResult"] = Field(default_factory=list)

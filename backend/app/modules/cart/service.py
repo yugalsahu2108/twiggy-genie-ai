@@ -4,7 +4,6 @@ from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.guardrails.allergens import find_allergen_conflicts
-from app.guardrails.budget import requires_budget_confirmation
 from app.guardrails.diet import is_diet_compatible
 from app.modules.cart.models import CartItem
 from app.modules.cart.repository import (
@@ -68,6 +67,8 @@ async def add_item_to_cart(
     db: AsyncSession,
     user_id: UUID,
     payload: AddCartItemRequest,
+    *,
+    commit: bool = True,
 ) -> CartResponse:
     dish = await get_dish(db, payload.dish_id)
 
@@ -111,32 +112,18 @@ async def add_item_to_cart(
 
     cart = await get_or_create_cart(db, user_id)
 
-    if (
-        cart.restaurant_id is not None
-        and cart.restaurant_id != dish.restaurant_id
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="A cart can contain dishes from only one restaurant.",
-        )
+    merge_cart_dish(cart, dish, payload.quantity)
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
+    return build_cart_response(cart)
 
-    current_subtotal = sum(
-        item.quantity * item.dish.price
-        for item in cart.items
-    )
 
-    additional_amount = dish.price * payload.quantity
-
-    if requires_budget_confirmation(
-        current_subtotal=current_subtotal,
-        additional_amount=additional_amount,
-        user_budget=profile.budget,
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Cart total requires budget confirmation.",
-        )
-
+def merge_cart_dish(cart, dish, quantity: int) -> None:
+    """Merge a validated line. Checkout enforces confirmation on the final total."""
+    if cart.restaurant_id not in (None, dish.restaurant_id):
+        raise HTTPException(409, "A cart can contain dishes from only one restaurant.")
     cart.restaurant_id = dish.restaurant_id
 
     item = next((line for line in cart.items if line.dish_id == dish.id), None)
@@ -146,17 +133,13 @@ async def add_item_to_cart(
             CartItem(
                 dish_id=dish.id,
                 dish=dish,
-                quantity=payload.quantity,
+                quantity=quantity,
             )
         )
     else:
-        item.quantity += payload.quantity
+        item.quantity += quantity
 
     cart.version += 1
-
-    await db.commit()
-
-    return build_cart_response(cart)
 
 
 async def update_cart_item(
@@ -212,22 +195,6 @@ async def update_cart_item(
                 "message": "Dish contains an allergen from the user's profile.",
                 "allergens": conflicts,
             },
-        )
-
-    subtotal_without_item = sum(
-        cart_item.quantity * cart_item.dish.price
-        for cart_item in cart.items
-        if cart_item.dish_id != dish_id
-    )
-
-    if requires_budget_confirmation(
-        current_subtotal=subtotal_without_item,
-        additional_amount=dish.price * payload.quantity,
-        user_budget=profile.budget,
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Cart total requires budget confirmation.",
         )
 
     item.quantity = payload.quantity

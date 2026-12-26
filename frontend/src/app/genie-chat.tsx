@@ -23,26 +23,35 @@ export default function GenieChat() {
   useEffect(() => {
     if (!watch || !open) return;
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    async function refresh() {
+    async function stream() {
       try {
         const token = sessionStorage.getItem("twiggy_access_token");
         if (!token || token !== conversation.current.token) return;
-        const response = await fetch((process.env.NEXT_PUBLIC_API_URL || "") + "/api/orders/" + watch, {
+        const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || ""}/api/orders/${watch}/stream`, {
           headers: { Authorization: "Bearer " + token }, cache: "no-store", signal: controller.signal,
         });
-        if (!response.ok) throw new Error();
-        const order = await response.json();
-        setStatus("Order #" + watch.slice(0, 8) + " · " + order.status.replaceAll("_", " ").toLowerCase());
-        if (["DELIVERED", "CANCELLED"].includes(order.status.toUpperCase())) return;
+        if (!response.ok || !response.body) throw new Error();
+        const reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = "";
+        while (!controller.signal.aborted) {
+          const chunk = await reader.read();
+          buffer += decoder.decode(chunk.value || new Uint8Array(), { stream: !chunk.done });
+          const blocks = buffer.split("\n\n"); buffer = blocks.pop() || "";
+          for (const block of blocks) {
+            const line = block.split("\n").find(item => item.startsWith("data: ")); if (!line) continue;
+            try {
+              const order = JSON.parse(line.slice(6)) as { status: string; eta_minutes: number };
+              if (block.includes("event: update")) setStatus(`Order #${watch.slice(0, 8)} · ${order.status.replaceAll("_", " ").toLowerCase()} · ${order.eta_minutes} min estimated`);
+            } catch { /* ignore malformed events */ }
+          }
+          if (chunk.done) break;
+        }
       } catch {
         if (controller.signal.aborted) return;
-        setStatus("Refreshing order status…");
+        setStatus("Live tracking disconnected. Ask Genie to track your order again.");
       }
-      timer = setTimeout(refresh, 15000);
     }
-    void refresh();
-    return () => { controller.abort(); clearTimeout(timer); };
+    void stream();
+    return () => { controller.abort(); };
   }, [open, watch]);
 
   async function ask(event: FormEvent) {
@@ -150,7 +159,7 @@ export default function GenieChat() {
           {error && <div className="genie-message assistant"><div className={`genie-bubble ${error.includes("was added") ? "genie-success" : "genie-error"}`} role="alert">{error}</div></div>}
           {answer && <div className="genie-message assistant"><div className="genie-bubble genie-answer"><p role="status">{answer.reply}</p>{(answer.trace ?? []).length > 0 && <details className="genie-trace-details"><summary>Show Genie’s actions</summary><div className="genie-trace-list" aria-label="Genie actions">{(answer.trace ?? []).map((step, index) => <span key={step}><i>{index + 1}</i>{step}</span>)}</div></details>}{renderResults(answer)}</div></div>}
         </div>
-        {watch && status && <small role="status" className="genie-disclaimer">{status}</small>}
+        {watch && status && <div role="status" className="genie-tracking-status"><span className="genie-tracking-dot" />{status}</div>}
         <form className="genie-input" onSubmit={ask}><input aria-label="Ask Genie" value={prompt} onChange={event => setPrompt(event.target.value)} placeholder="Message Genie" /><button type="submit" aria-label="Send message" disabled={loading || !prompt.trim()}>{loading ? "…" : "↑"}</button></form>
         <small className="genie-disclaimer">Genie uses your saved diet, allergens, budget, and delivery preferences.</small>
       </section>

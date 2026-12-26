@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from app.modules.cart.schemas import AddCartItemRequest, UpdateCartItemRequest
 from app.modules.cart.service import add_item_to_cart, remove_cart_item, update_cart_item, view_user_cart
 from fastapi.responses import StreamingResponse
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import get_current_app_user
@@ -21,6 +22,7 @@ from app.modules.confirmation.service import confirm_high_value_order, preview_u
 from app.modules.orders.repository import get_orders_for_user
 from app.modules.orders.schemas import CancelOrderRequest, PlaceOrderRequest
 from app.modules.orders.service import cancel_user_order, place_user_order, track_user_order
+from app.modules.restaurants.models import Restaurant
 from app.modules.users.models import Profile
 
 
@@ -313,15 +315,42 @@ async def genie_agent(
             return GenieAgentResponse(reply=f"Order #{str(cancelled.id)[:8]} cancelled.", action="cancel_order", trace=trace, state={})
         return GenieAgentResponse(reply=f"Order #{str(selected_order.id)[:8]} is {selected_order.status.replace('_', ' ').lower()}. Estimated delivery is {selected_order.eta_minutes} minutes.", action="track_order", trace=trace, state={**state, "tracked_order_id": str(selected_order.id)})
 
+    if action.action == "order_history":
+        completed = [order for order in orders if order.status != "CANCELLED"]
+        if not orders:
+            reply = "You do not have any orders yet."
+        elif re.search(r"\b(?:what|which).*(?:ordered|bought|purchased)\b|\b(?:recent|latest|last)\s+orders?\b", payload.prompt.lower()):
+            recent_items = []
+            for order in orders[:5]:
+                for item in order.items:
+                    recent_items.append(f"{item.quantity} × {item.dish_name}")
+            reply = "Recently, you ordered " + ", ".join(recent_items[:8]) + "."
+        else:
+            reply = f"You have {len(orders)} order{'s' if len(orders) != 1 else ''} in your history, including {len(completed)} active or completed order{'s' if len(completed) != 1 else ''}."
+        return GenieAgentResponse(reply=reply, action="order_history", trace=trace + ["Counting your saved orders"], state=state)
+
     if action.action == "usual":
+        restaurant_ids = {order.restaurant_id for order in orders if order.status != "CANCELLED"}
+        restaurant_result = await db.execute(select(Restaurant).where(Restaurant.id.in_(restaurant_ids))) if restaurant_ids else None
+        restaurant_names = {restaurant.id: restaurant.name for restaurant in restaurant_result.scalars().all()} if restaurant_result else {}
         counts: dict[str, int] = {}
         for order in orders:
             if order.status == "CANCELLED":
                 continue
+            restaurant_name = restaurant_names.get(order.restaurant_id, "")
+            if action.restaurant_name and action.restaurant_name.lower() not in restaurant_name.lower():
+                continue
             for item in order.items:
-                counts[item.dish_name] = counts.get(item.dish_name, 0) + item.quantity
+                key = f"{restaurant_name} · {item.dish_name}" if restaurant_name else item.dish_name
+                counts[key] = counts.get(key, 0) + item.quantity
         usual = sorted(counts.items(), key=lambda item: item[1], reverse=True)[:3]
-        reply = "Your most ordered dishes are " + ", ".join(f"{name} ({count})" for name, count in usual) + "." if usual else "You do not have any completed order history yet."
+        if usual:
+            scope = f" from {action.restaurant_name}" if action.restaurant_name else ""
+            reply = "Your usual" + scope + " is " + ", ".join(f"{name} ({count})" for name, count in usual) + "."
+        elif action.restaurant_name:
+            reply = f"I could not find past orders from {action.restaurant_name}. Ask for your usual to see your saved order history."
+        else:
+            reply = "You do not have any completed order history yet."
         return GenieAgentResponse(reply=reply, action="usual", trace=trace, state=state)
 
     return GenieAgentResponse(reply="Tell me what you would like to do with your cart or order.", action=action.action, trace=trace, state=state)

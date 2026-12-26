@@ -31,7 +31,7 @@ export default function HomePage() {
 
   function logout() {
     sessionStorage.removeItem("twiggy_access_token");
-    window.location.replace("/");
+    window.location.replace("/login");
   }
 
   useEffect(() => {

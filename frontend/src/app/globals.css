@@ -218,6 +218,9 @@ h2 { font-family: "Playfair Display", serif; font-size: 31px; letter-spacing: -.
 .genie-input button { width: 45px; height: 45px; border: 0; border-radius: 14px; color: white; background: #6341c6; font-size: 20px; font-weight: 700; }
 .genie-input button:disabled { opacity: .55; }
 .genie-disclaimer { display: block; flex: 0 0 auto; padding: 0 17px 13px; color: #9389a2; background: white; text-align: center; font-size: 10px; }
+.genie-tracking-status { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; padding: 9px 17px; color: #6041c4; background: #f7f4ff; border-top: 1px solid #eee8fb; border-bottom: 1px solid #eee8fb; font-size: 12px; font-weight: 600; }
+.genie-tracking-dot { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; background: #35a56a; box-shadow: 0 0 0 4px #dff4e8; animation: genie-track-pulse 1.8s ease-in-out infinite; }
+@keyframes genie-track-pulse { 0%, 100% { opacity: .55; transform: scale(.9); } 50% { opacity: 1; transform: scale(1.1); } }
 .genie-answer { width: min(100%, 390px); }
 .genie-answer > p { margin: 0; color: #5f5270; font-size: 14px; }
 .genie-error { color: #b52757 !important; }
@@ -297,6 +300,8 @@ h2 { font-family: "Playfair Display", serif; font-size: 31px; letter-spacing: -.
 .orders-list { display: grid; gap: 18px; }
 .order-card { padding: 24px; border: 1px solid var(--line); border-radius: 20px; background: white; box-shadow: 0 12px 30px #36137108; }
 .order-card-top, .tracking-head, .order-card-footer { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.order-actions { display: flex; align-items: center; justify-content: flex-end; gap: 14px; flex-wrap: wrap; }
+.simulator-button { color: #8061e7; }
 .order-card-top h2 { margin: 4px 0 0; font-size: 22px; }
 .order-card-top > strong { color: #3e267f; font-size: 18px; }
 .tracking { margin-top: 22px; padding: 18px; border-radius: 15px; background: #f7f4ff; }

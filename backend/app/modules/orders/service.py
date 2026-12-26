@@ -6,6 +6,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.guardrails.cart import cart_guardrail_violations
 from app.modules.cart.repository import get_cart, get_user_profile
 
 from app.modules.orders.repository import get_order_for_user
@@ -95,6 +96,13 @@ async def place_user_order(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User profile not found.",
+        )
+
+    violations = cart_guardrail_violations(cart.items, profile)
+    if violations:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"message": "Cart no longer satisfies your saved preferences.", "violations": violations},
         )
 
     subtotal = sum(
@@ -200,6 +208,16 @@ async def track_user_order(
         updated_at=order.updated_at,
         delivered_at=order.delivered_at,
         cancellation_reason=order.cancellation_reason,
+        restaurant_id=order.restaurant_id,
+        items=[
+            {
+                "dish_name": item.dish_name,
+                "quantity": item.quantity,
+                "unit_price": item.unit_price,
+                "line_total": item.quantity * item.unit_price,
+            }
+            for item in order.items
+        ],
     )
 
 

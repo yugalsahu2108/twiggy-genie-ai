@@ -4,7 +4,8 @@ from fastapi import HTTPException, status
 from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.cart.repository import get_cart
+from app.guardrails.cart import cart_guardrail_violations
+from app.modules.cart.repository import get_cart, get_user_profile
 from app.modules.confirmation.repository import create_confirmation
 from app.modules.confirmation.schemas import (
     OrderPreviewItem,
@@ -31,6 +32,16 @@ async def preview_user_order(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Cart has no restaurant.",
+        )
+
+    profile = await get_user_profile(db, user_id)
+    if profile is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User profile not found.")
+    violations = cart_guardrail_violations(cart.items, profile)
+    if violations:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"message": "Cart no longer satisfies your saved preferences.", "violations": violations},
         )
 
     items = []

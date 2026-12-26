@@ -80,7 +80,7 @@ class GenieIntent(BaseModel):
 class GenieAction(BaseModel):
     action: Literal[
         "search", "add_to_cart", "preview_order", "confirm_order", "track_order",
-        "cancel_order", "change_quantity", "swap_dish", "remove_from_cart", "clear_cart", "usual", "conversation",
+        "cancel_order", "change_quantity", "swap_dish", "remove_from_cart", "clear_cart", "usual", "order_history", "conversation",
     ] = "search"
     selection: Literal["first", "highest_rating", "named"] | None = None
     dish_name: str = ""
@@ -89,6 +89,7 @@ class GenieAction(BaseModel):
     rating: float | None = Field(default=None, ge=0, le=5)
     clear_before: bool = False
     order_id: str = ""
+    restaurant_name: str = ""
     message: str = ""
 
 
@@ -100,11 +101,11 @@ ACTION_TOOL = {
         "parameters": {
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["search", "add_to_cart", "preview_order", "confirm_order", "track_order", "cancel_order", "change_quantity", "swap_dish", "remove_from_cart", "clear_cart", "usual", "conversation"]},
+                "action": {"type": "string", "enum": ["search", "add_to_cart", "preview_order", "confirm_order", "track_order", "cancel_order", "change_quantity", "swap_dish", "remove_from_cart", "clear_cart", "usual", "order_history", "conversation"]},
                 "selection": {"type": "string", "enum": ["first", "highest_rating", "named"]},
                 "dish_name": {"type": "string"}, "replacement": {"type": "string"},
                 "quantity": {"type": "integer", "minimum": 1, "maximum": 20}, "rating": {"type": "number", "minimum": 0, "maximum": 5}, "clear_before": {"type": "boolean"},
-                "order_id": {"type": "string"}, "message": {"type": "string"},
+                "order_id": {"type": "string"}, "restaurant_name": {"type": "string"}, "message": {"type": "string"},
             },
             "required": ["action"],
         },
@@ -120,13 +121,18 @@ def _fallback_action(prompt: str) -> GenieAction:
         return GenieAction(action="preview_order")
     if re.search(r"\b(?:track|status|where).*\border\b", text):
         return GenieAction(action="cancel_order" if "cancel" in text else "track_order")
+    if re.search(r"\b(?:how many|number of|list|show|count).*(?:orders?|past orders?|order history)\b", text):
+        return GenieAction(action="order_history")
+    if re.search(r"\b(?:what|which).*(?:ordered|bought|purchased)\b|\b(?:recent|latest|last)\s+orders?\b", text):
+        return GenieAction(action="order_history")
     if re.search(r"\b(?:empty|clear|remove everything|empty out)\b.*\bcart\b", text):
         return GenieAction(action="clear_cart")
     if re.search(r"\b(?:remove|delete|take out)\b", text):
         name = re.sub(r".*?\b(?:remove|delete|take out)\b", "", text).replace("from my cart", "").strip()
         return GenieAction(action="remove_from_cart", dish_name=name)
     if re.search(r"\b(?:usual|ordered before|order history)\b", text):
-        return GenieAction(action="usual")
+        match = re.search(r"\b(?:from|at)\s+(.+)$", text)
+        return GenieAction(action="usual", restaurant_name=match.group(1).strip() if match else "")
     if re.search(r"\b(?:swap|replace)\b", text):
         match = re.search(r"(?:swap|replace)\s+(.+?)\s+(?:for|with)\s+(.+)", text)
         return GenieAction(action="swap_dish", dish_name=match.group(1) if match else "", replacement=match.group(2) if match else "")
@@ -149,6 +155,10 @@ def _fallback_action(prompt: str) -> GenieAction:
 
 
 async def interpret_action(prompt: str, context: list[str] | None = None) -> GenieAction:
+    # Keep deterministic account-history questions out of the provider's
+    # broader tracking classification.
+    if re.search(r"\b(?:how many|number of|list|show|count).*(?:orders?|past orders?|order history)\b|\b(?:what|which).*(?:ordered|bought|purchased)\b|\b(?:recent|latest|last)\s+orders?\b", prompt.lower()):
+        return GenieAction(action="order_history")
     prior = [item.strip() for item in (context or []) if item.strip()]
     effective = "\n".join([*(f"Earlier user request: {item}" for item in prior), f"Latest user request: {prompt}"])
     providers = (

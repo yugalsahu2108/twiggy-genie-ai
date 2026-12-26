@@ -1,6 +1,10 @@
+import asyncio
+import json
+from collections.abc import AsyncIterator
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import get_current_app_user
@@ -25,6 +29,10 @@ router = APIRouter(
     prefix="/api/orders",
     tags=["Orders"],
 )
+
+
+def _sse(event: str, payload: object) -> str:
+    return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
 def track_response(order) -> TrackOrderResponse:
@@ -81,6 +89,36 @@ async def track_order(
         db=db,
         user_id=UUID(str(user.id)),
         order_id=order_id,
+    )
+
+
+@router.get("/{order_id}/stream")
+async def stream_order(
+    order_id: UUID,
+    user=Depends(get_current_app_user),
+    db: AsyncSession = Depends(get_db),
+) -> StreamingResponse:
+    """Push order changes to the client over SSE until the order is terminal."""
+    async def events() -> AsyncIterator[str]:
+        previous: tuple[str, str | None, int] | None = None
+        for _ in range(240):
+            try:
+                order = await track_user_order(db, UUID(str(user.id)), order_id)
+            except Exception:
+                yield _sse("error", {"message": "Order tracking is unavailable right now."})
+                return
+            fingerprint = (order.status, order.updated_at.isoformat() if order.updated_at else None, order.eta_minutes)
+            if fingerprint != previous:
+                yield _sse("update", order.model_dump(mode="json"))
+                previous = fingerprint
+            if order.status in {"DELIVERED", "CANCELLED"}:
+                return
+            await asyncio.sleep(5)
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
     )
 
 

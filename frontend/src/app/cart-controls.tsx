@@ -154,7 +154,10 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     void request();
+    const refreshAfterExternalAdd = () => { void request(); };
+    window.addEventListener("twiggy-cart-updated", refreshAfterExternalAdd);
     return () => {
+      window.removeEventListener("twiggy-cart-updated", refreshAfterExternalAdd);
       active.current?.abort();
       active.current = null;
     };

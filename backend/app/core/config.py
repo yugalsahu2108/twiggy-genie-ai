@@ -25,6 +25,18 @@ class Setting(BaseSettings):
     SUPABASE_URL: HttpUrl
     SUPABASE_PUBLISHABLE_KEY: SecretStr
 
+    GEMINI_API_KEY: SecretStr | None = None
+    GEMINI_MODEL: str = "gemini-3.5-flash"
+    GROQ_API_KEY: SecretStr | None = None
+    GROQ_MODEL: str = "openai/gpt-oss-120b"
+    OPENROUTER_API_KEY: SecretStr | None = None
+    OPENROUTER_MODEL: str = "openrouter/free"
+
+    # Accept legacy .env fields without routing Genie requests to OpenAI.
+    OPENAI_API_KEY: SecretStr | None = None
+    OPENAI_MODEL: str = "gpt-4o-mini"
+    OPENAI_BASE_URL: str = "https://api.openai.com/v1"
+
 
     model_config = SettingsConfigDict(
         env_file=BASE_DIR / ".env",

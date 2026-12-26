@@ -17,6 +17,7 @@ class GenieAddToCartRequest(BaseModel):
 class GenieSearchResponse(BaseModel):
     reply: str
     filters: dict[str, str | int | float]
+    trace: list[str] = Field(default_factory=list)
     restaurants: list["GenieRestaurantResult"]
 
 

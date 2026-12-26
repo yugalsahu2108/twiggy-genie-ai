@@ -6,56 +6,41 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import get_current_app_user
 from app.db.database import get_db
 from app.mcp_server.server import add_to_cart_tool, get_menu_tool, search_restaurants_tool
+from app.modules.genie.ai import interpret_prompt
 from app.modules.genie.schemas import GenieAddToCartRequest, GenieFeaturedDish, GenieRestaurantResult, GenieSearchRequest, GenieSearchResponse
 
 
 router = APIRouter(prefix="/api/genie", tags=["Genie"])
 
-CUISINES = ("south indian", "north indian", "street food", "seafood", "chinese", "healthy", "desserts", "biryani")
-CITIES = ("bengaluru", "bangalore", "mumbai", "delhi", "hyderabad", "chennai", "pune")
 
-
-def parse_prompt(prompt: str) -> tuple[dict[str, str | int], str]:
-    text = prompt.strip().lower()
-    filters: dict[str, str | int] = {}
-    budget = re.search(r"(?:under|below|less than|within)\s*₹?\s*(\d+)", text)
-    if budget:
-        filters["max_price"] = int(budget.group(1))
-    eta = re.search(r"(?:ready|delivery|in)\s*(?:under|within)?\s*(\d+)\s*(?:min|minute)", text)
-    if eta:
-        filters["max_eta"] = int(eta.group(1))
-    if any(word in text for word in ("vegetarian", "veg", "vegan")):
-        filters["diet"] = "veg"
-    elif "jain" in text:
-        filters["diet"] = "jain"
-    elif "egg" in text:
-        filters["diet"] = "eggetarian"
-    elif any(word in text for word in ("chicken", "mutton", "non veg", "non-veg")):
-        filters["diet"] = "nonveg"
-    for cuisine in CUISINES:
-        if cuisine in text:
-            filters["cuisine"] = cuisine
-            break
-    for city in CITIES:
-        if city in text:
-            filters["city"] = "Bengaluru" if city == "bangalore" else city.title()
-            break
-    query = re.sub(r"(?:under|below|less than|within)\s*₹?\s*\d+", "", text)
-    query = re.sub(r"(?:ready|delivery|in)\s*(?:under|within)?\s*\d+\s*(?:min|minute)s?", "", query)
-    query = re.sub(r"\b(vegetarian|vegan|veg|jain|eggetarian|non\s*-?veg|chicken|mutton)\b", "", query)
-    for term in (*CUISINES, *CITIES):
-        query = query.replace(term, "")
-    query = re.sub(
-        r"\b(find|show|me|something|food|restaurant|restaurants|please|i|want|under|with|no|peanuts|dairy|in|near|around|for|and|or)\b",
-        "",
-        query,
-    )
-    return filters, " ".join(query.split())
+def _conversation_reply(prompt: str) -> str | None:
+    text = re.sub(r"[^a-z ]", "", prompt.lower()).strip()
+    if re.fullmatch(r"(?:hi|hello|hey|good morning|good afternoon|good evening)", text):
+        return "Hi! I’m Genie. Tell me what you’d like to eat, your budget, or your preferred city."
+    if text in {"thanks", "thank you", "ok", "okay"}:
+        return "You’re welcome. What would you like to order?"
+    return None
 
 
 @router.post("/search", response_model=GenieSearchResponse)
 async def genie_search(payload: GenieSearchRequest, db: AsyncSession = Depends(get_db)) -> GenieSearchResponse:
-    filters, query = parse_prompt(payload.prompt)
+    conversation_reply = _conversation_reply(payload.prompt)
+    if conversation_reply:
+        return GenieSearchResponse(reply=conversation_reply, filters={}, trace=["Preparing a conversational reply"], restaurants=[])
+
+    intent = await interpret_prompt(payload.prompt)
+    filters = intent.model_dump(exclude_none=True, exclude={"query"})
+    query = intent.query
+    if not query and not filters:
+        return GenieSearchResponse(
+            reply="What would you like to eat? Tell me a dish, cuisine, city, diet, or budget.",
+            filters={},
+            trace=["Checking your request", "Waiting for a food preference"],
+            restaurants=[],
+        )
+    trace = ["Understanding your request", "Searching restaurants with MCP"]
+    if filters:
+        trace.append("Applying your diet, budget, rating, and delivery preferences")
     raw_result = await search_restaurants_tool(
         db,
         q=query or None,
@@ -64,6 +49,7 @@ async def genie_search(payload: GenieSearchRequest, db: AsyncSession = Depends(g
         diet=filters.get("diet"),
         max_price=filters.get("max_price"),
         max_eta=filters.get("max_eta"),
+        min_rating=filters.get("min_rating"),
         latitude=payload.latitude,
         longitude=payload.longitude,
         limit=6,
@@ -98,7 +84,9 @@ async def genie_search(payload: GenieSearchRequest, db: AsyncSession = Depends(g
         reply = f"I found {len(recommendations)} places that fit your request."
     else:
         reply = "I could not find an exact match. Try a wider budget, city, or cuisine."
-    return GenieSearchResponse(reply=reply, filters=filters, restaurants=recommendations)
+    trace.append("Checking matching dishes and allergens")
+    trace.append("Preparing recommendations")
+    return GenieSearchResponse(reply=reply, filters=filters, trace=trace, restaurants=recommendations)
 
 
 @router.post("/cart")

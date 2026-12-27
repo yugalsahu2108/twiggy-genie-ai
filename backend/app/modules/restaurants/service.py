@@ -1,3 +1,4 @@
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.restaurants.repository import find_restaurants
@@ -5,7 +6,7 @@ from app.modules.restaurants.schemas import (
     RestaurantSearchResponse,
     RestaurantSearchResult,
 )
-from app.utils.eta import estimate_eta_minutes
+from app.utils.eta import delivery_point, estimate_eta_minutes
 
 
 async def search_restaurants(
@@ -24,6 +25,10 @@ async def search_restaurants(
     limit: int = 20,
     offset: int = 0,
 ) -> RestaurantSearchResponse:
+    if (latitude is None) != (longitude is None) or (
+        latitude is not None and not (-90 <= latitude <= 90 and -180 <= longitude <= 180)
+    ):
+        raise HTTPException(400, "Provide a valid latitude and longitude together.")
     rows = await find_restaurants(
         db,
         q=q,
@@ -40,15 +45,16 @@ async def search_restaurants(
     restaurants = []
 
     for restaurant, min_dish_price, min_prep_minutes in rows:
+        lat, lng, basis = delivery_point(restaurant.city, latitude, longitude)
         estimated_eta = estimate_eta_minutes(
             prep_minutes=min_prep_minutes or 0,
             restaurant_latitude=restaurant.lat,
             restaurant_longitude=restaurant.lng,
-            customer_latitude=latitude,
-            customer_longitude=longitude,
+            customer_latitude=lat,
+            customer_longitude=lng,
         )
 
-        if max_eta is not None and estimated_eta > max_eta:
+        if max_eta is not None and (basis == "prep_only" or estimated_eta > max_eta):
             continue
 
         restaurants.append(
@@ -63,8 +69,8 @@ async def search_restaurants(
                 price_band=restaurant.price_band,
                 min_dish_price=min_dish_price,
                 estimated_eta_minutes=estimated_eta,
-                travel_minutes=(estimated_eta - (min_prep_minutes or 0)
-                                if latitude is not None and longitude is not None else None),
+                eta_basis=basis,
+                travel_minutes=estimated_eta - (min_prep_minutes or 0) if lat is not None else None,
             )
         )
 

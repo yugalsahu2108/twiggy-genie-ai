@@ -23,6 +23,8 @@ def find_allergen_conflicts(
         normalize_allergen(allergen)
         for allergen in user_allergens
     }
+    if user_set & {"nut", "nuts"}:
+        user_set.update({"tree_nut", "peanut"})
 
     return sorted(dish_set.intersection(user_set))
 

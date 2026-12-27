@@ -14,6 +14,7 @@ const pageSize = 9;
 type Restaurant = {
   id: string; name: string; cuisine: string; rating: number; city: string;
   min_dish_price: number | null; estimated_eta_minutes: number | null;
+  eta_basis: "coordinates" | "city_center" | "prep_only";
 };
 
 export default function HomePage() {
@@ -79,7 +80,7 @@ export default function HomePage() {
     navigator.geolocation.getCurrentPosition(({ coords }) => {
       update({ latitude: String(coords.latitude), longitude: String(coords.longitude) });
       setLocationMessage("");
-    }, () => setLocationMessage("Location unavailable. Showing preparation times."), { timeout: 10000 });
+    }, () => setLocationMessage("Location unavailable. Using city-centre estimates."), { timeout: 10000 });
   }
 
   return (
@@ -182,7 +183,7 @@ export default function HomePage() {
           ))}
         </div>
         <p className="timing" role="status">
-          {locationMessage || (options.latitude ? "Times include estimated travel." : "Times show preparation only.")}
+          {locationMessage || (options.latitude ? "Delivery estimates and Genie use your location." : "Delivery estimates use each city’s centre.")}
           <button className="text-button" onClick={() => options.latitude
             ? update({ latitude: "", longitude: "" }) : useLocation()}>
             {options.latitude ? "Remove location" : "Use my location for delivery ETA"}
@@ -200,7 +201,7 @@ export default function HomePage() {
                   <div className="restaurant-title-row"><h3>{r.name}</h3><strong>★ {r.rating.toFixed(1)}</strong></div>
                   <p>{r.cuisine} · {r.city}</p>
                   <small>{r.min_dish_price != null && `From ₹${r.min_dish_price} · `}
-                    {options.latitude ? "Delivery" : "Prep"} {r.estimated_eta_minutes} min</small>
+                    {r.eta_basis === "prep_only" ? "Prep" : "Delivery"} {r.estimated_eta_minutes} min</small>
                   <span className="menu-link">View menu →</span>
                 </Link>
               ))}
@@ -213,7 +214,7 @@ export default function HomePage() {
       </section>
 
       <section className="collections-section"><div className="section-heading compact"><div><p className="eyebrow">CURATED FOR YOU</p><h2>Explore collections</h2></div><Link className="text-button" href="/collections">View all →</Link></div><div className="collection-grid"><Link href="/collections" className="collection-card collection-one"><span>Late-night cravings</span><small>Comfort food after dark</small></Link><Link href="/collections" className="collection-card collection-two"><span>Fresh & feel good</span><small>Light meals, big flavour</small></Link><Link href="/collections" className="collection-card collection-three"><span>Weekend favourites</span><small>Make the table happy</small></Link></div></section>
-      <GenieChat />
+      <GenieChat latitude={options.latitude} longitude={options.longitude} />
     </main>
   );
 }

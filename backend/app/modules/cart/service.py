@@ -145,6 +145,8 @@ def merge_cart_dish(cart, dish, quantity: int) -> None:
             )
         )
     else:
+        if item.quantity + quantity > 20:
+            raise HTTPException(409, "Choose at most 20 portions of a dish including your cart.")
         item.quantity += quantity
 
     cart.version += 1

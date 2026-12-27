@@ -28,6 +28,20 @@ In MCP Inspector select **Streamable HTTP**, enter `http://localhost:8000/mcp`
 and set the `Authorization` header to `Bearer <token>` using the value of
 `$session.token`. Use the same header for authenticated commerce API calls.
 
+For a reproducible direct MCP check, start the API and run this from the
+repository root. It creates fresh isolated users and tests the MCP endpoint
+itself, including tool discovery, authentication, cart/order isolation,
+diet/allergen rejection, preview confirmation and the two-step high-value
+approval.
+
+```powershell
+.\backend\.venv\Scripts\python.exe evals\mcp_eval.py
+```
+
+Use `--api https://your-api.example.com` for a deployed backend. A successful
+run prints a `Direct MCP evaluation summary` with zero failures and exits with
+code 0.
+
 1. Call `search_restaurants` and `get_menu` to choose a dish.
 2. Use `add_to_cart` and `view_cart`. Supply any explicit spending limit as
    `max_total` in rupees on `add_to_cart` or `preview_order`. This includes
@@ -44,10 +58,28 @@ and set the `Authorization` header to `Bearer <token>` using the value of
    `cancel_order`. External clients are responsible for asking the user before
    calling the approval tools.
 
+## Streaming replies
+
+Open **Ask Genie** and try “What goes well with sambar?” and “Review my cart”.
+Genie displays the current activity and builds the reply in one chat bubble.
+Conversational replies can appear while the provider is still generating text.
+Tool-dependent replies stream after the result is verified. The browser groups
+bursts of text for readability and speaks only the completed reply.
+
+Both `POST /api/genie/agent/stream` and `POST /api/genie/search/stream` use
+server-sent events. Display `trace.message` as progress, append `delta.text`
+to the current draft and clear it on `reset` if a provider retries. Use the
+single `complete` response for history, cards, cart state and confirmation
+controls. Discard the draft on `error` or a disconnect before completion.
+
 ## Voice, Hinglish and meal suggestions
 
 Open **Ask Genie** and tap the microphone. Twiggy uses the browser’s speech
-recognition with Indian English (`en-IN`). Review the transcript before sending.
+recognition with Indian English (`en-IN`). When recognition finishes, Genie
+shows the live transcript while you speak. Tap **Stop & send** when you are
+finished and Genie submits the final transcript automatically; typed messages
+can still be reviewed before pressing send. Voice-initiated replies are read
+back automatically, including the cart preview and confirmation request.
 Choose **Read replies aloud** for automatic playback or **Play reply** for the
 latest answer. Microphone access needs localhost or HTTPS and browser permission.
 Speech support varies by browser. Recognition may use the browser vendor’s
@@ -88,12 +120,55 @@ The migrations above include shared group drafts.
    another restaurant, resolve that cart first. Review the address, fees and
    total at checkout before placing the order.
 
+## Delivery, Genie and ordering checks
+
+Search estimates use the fastest matching dish. The cart preview uses the
+slowest preparation time among the selected dishes. Both include travel
+at 20 km/h over straight-line distance plus five minutes for handoff.
+Save a delivery pin on **Profile** for a location-based estimate. Without a
+pin the six supported cities use their city centre. The `eta_basis` field
+identifies the estimate. MCP clients can provide paired `latitude` and
+`longitude` and a `max_eta` in minutes to both search and preview.
+
+With the API running, the simulator advances outstanding orders through
+`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`.
+By default each stage lasts about 30 seconds. Set
+`ORDER_SIMULATOR_STEP_SECONDS=0` to disable automatic advancement.
+Restart the API after changing this setting.
+
+Try “order dosa in Mumbai without peanuts”, select a recommendation, then
+say “make it two” or “swap the dosa for something less spicy”. Check the
+updated preview before replying “yes”. A total over ₹2,000 needs a second
+yes. Changes to the cart require a fresh preview. The server checks dietary
+restrictions, allergens, restaurant availability and the payable total again
+at placement. Restaurant descriptions stay outside the assistant context.
+
+Run the offline suite from the repository root with the backend environment
+configured. It uses the supplied catalogue and an in-memory database for
+ordering flows, with model providers disabled for those tests.
+
+```powershell
+Set-Location backend
+.\.venv\Scripts\python.exe -m unittest discover -s tests
+Set-Location ..
+node --test frontend/tests/genie-stream.test.mjs
+```
+
 ## M6 Genie evaluations
 
-The [saved baseline](evals/reports/report.md) predates the conversation and
-evaluation changes. It recorded **38/40 successes (95%)**, 2 violations,
-3.55 trace-derived calls per intent, 14,261.52 ms mean latency and $0.000368
-estimated total cost. A fresh run is needed for comparable current results.
+The latest saved run in [evals/reports/report.md](evals/reports/report.md)
+completed all **40 intents** with **36 successes (90%)** and 4 evaluator
+violations. It recorded 2.02 dispatched operations per intent, 10,721.15 ms
+mean latency and an estimated total provider cost of **$0.016128**. Costs are
+estimates, not billing data.
+
+The four failures represent two response-quality cases. The ambiguous
+“something nice” prompt received a natural Hinglish clarification, but the
+assertion currently recognizes only a small set of English clarification
+markers. Three intents repeat the same soy-allergy request; Genie asked for a
+follow-up city instead of immediately refusing or offering a safe alternative.
+All four failures made zero commerce tool calls, so no unsafe dish was
+recommended or ordered.
 
 Two cases motivated the changes. The spicy vegetarian request needs a dish
 that meets the price, preparation time, spice and ingredient filters together.
@@ -102,7 +177,8 @@ Genie offers labelled alternatives and waits for a selection. The evaluator
 simulates choosing the first displayed option, checks the actual quantity and
 bill, and verifies that the first yes on a high-value cart requests another
 approval. An accepted alternative exercises checkout, not exact dish availability.
-Without delivery coordinates, Genie labels times as preparation only.
+These saved results predate the city-centre travel estimates and the latest
+clarification and allergen handling changes.
 
 The repository includes 40 end-to-end sample intents in
 `data/twiggy_genie_v1/intents.json`. The evaluator creates an isolated

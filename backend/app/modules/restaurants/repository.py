@@ -27,7 +27,7 @@ async def find_restaurants(
     elif diet == "nonveg":
         dish_filters.append(Dish.veg_type == "nonveg")
     elif diet == "jain":
-        dish_filters.append(Dish.jain_friendly.is_(True))
+        dish_filters.extend([Dish.veg_type == "veg", Dish.jain_friendly.is_(True)])
 
     statement: Select = (
         select(

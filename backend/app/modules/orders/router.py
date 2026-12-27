@@ -99,11 +99,14 @@ async def stream_order(
     db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
     """Push order changes to the client over SSE until the order is terminal."""
+    user_id = user.id
     async def events() -> AsyncIterator[str]:
         previous: tuple[str, str | None, int] | None = None
         for _ in range(240):
             try:
-                order = await track_user_order(db, UUID(str(user.id)), order_id)
+                order = await track_user_order(db, user_id, order_id)
+                # Release the pooled connection while the subscriber is idle.
+                await db.rollback()
             except Exception:
                 yield _sse("error", {"message": "Order tracking is unavailable right now."})
                 return
@@ -137,6 +140,7 @@ async def advance_order(
         db=db,
         order_id=order_id,
         user_id=app_user_id,
+        lock=True,
     )
 
     if order is None:

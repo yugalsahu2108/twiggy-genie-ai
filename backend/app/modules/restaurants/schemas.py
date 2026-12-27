@@ -15,6 +15,7 @@ class RestaurantSummary(BaseModel):
     min_dish_price: int | None = None
     estimated_eta_minutes: int | None = None
     travel_minutes: int | None = None
+    eta_basis: str = "prep_only"
 
 
 class RestaurantSearchResult(RestaurantSummary):

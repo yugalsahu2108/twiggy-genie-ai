@@ -3,16 +3,19 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useEffectEvent, useRef, useState } from "react";
 import { useGenieVoice } from "./use-genie-voice";
+import { readGenieStream } from "./genie-stream";
 import OrderSwoosh from "./order-swoosh";
 
 type Result = { id: string; name: string; city: string; cuisine: string; rating: number; min_dish_price: number | null; estimated_eta_minutes: number | null; travel_minutes?: number | null; featured_dish?: { id: string; name: string; price: number; quantity?: number; estimated_total?: number } | null };
 type Preview = {
+  eta_minutes?: number; eta_basis?: string;
   items: { dish_id: string; dish_name: string; quantity: number; line_total: number }[];
   subtotal: number; tax_amount: number; delivery_fee: number; total_amount: number;
   requires_second_confirmation: boolean;
   max_total?: number | null; exceeds_default_budget?: boolean;
 };
 type Response = {
+  tool_calls?: string[];
   reply: string; trace?: string[]; restaurants?: Result[]; action?: string; state?: Record<string, string>;
   placed_order_id?: string | null; cart_updated?: boolean; detail?: string;
   preview?: Preview | null;
@@ -31,6 +34,7 @@ function OrderPreview({ preview, restaurant }: { preview: Preview; restaurant?: 
     <div><span>Tax</span><span>₹{preview.tax_amount}</span></div>
     <div><span>Delivery</span><span>{preview.delivery_fee ? "₹" + preview.delivery_fee : "Free"}</span></div>
     <div className="genie-total"><b>Total</b><b>₹{preview.total_amount}</b></div>
+    {preview.eta_minutes != null && <small>{preview.eta_minutes} min · {preview.eta_basis === "city_center" ? "city-centre delivery estimate" : preview.eta_basis === "prep_only" ? "preparation only" : "estimated delivery"}</small>}
     {preview.max_total != null && <small>Order limit including fees · ₹{preview.max_total}</small>}
     {preview.exceeds_default_budget && <small>This total exceeds your saved budget.</small>}
     <p>{preview.requires_second_confirmation
@@ -43,13 +47,18 @@ function spokenReply(data: Response) {
   const dishes = (data.restaurants ?? []).slice(0, 3).map(r =>
     r.featured_dish ? (r.featured_dish.quantity ?? 1) + " " + r.featured_dish.name + " from " + r.name + " for " + (r.featured_dish.estimated_total ?? r.featured_dish.price) + " rupees." : r.name
   );
-  return [data.reply, ...dishes].join(" ");
+  const lead = data.placed_order_id
+    ? "Okay, your order is placed."
+    : data.preview
+      ? "Okay, I prepared your order preview."
+      : "";
+  return [lead, data.reply, ...dishes].filter(Boolean).join(" ");
 }
 
-export default function GenieChat() {
+export default function GenieChat({ latitude, longitude }: { latitude?: string; longitude?: string }) {
   const [open, setOpen] = useState(false);
   const [prompt, setPrompt] = useState("");
-  const voice = useGenieVoice(open, setPrompt);
+  const voice = useGenieVoice(open, setPrompt, text => { void send(text, undefined, true); });
   const thread = useRef<HTMLDivElement>(null);
   const modal = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -64,15 +73,23 @@ export default function GenieChat() {
   const [error, setError] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [liveTrace, setLiveTrace] = useState<string[]>([]);
+  const [draft, setDraft] = useState("");
+  const followReply = useRef(true);
   const conversation = useRef<Record<string, string>>({});
+  const autoSpokenResponse = useRef(false);
   const suggestions = useRef<{ id: string; name: string; rating: number; restaurant_name: string; price: number }[]>([]);
   const [watch, setWatch] = useState("");
   const [status, setStatus] = useState("");
   useEffect(() => {
-    if (open && thread.current) thread.current.scrollTop = thread.current.scrollHeight;
-  }, [open, messages, answer, error, status]);
+    if (open && thread.current && followReply.current) thread.current.scrollTop = thread.current.scrollHeight;
+  }, [open, messages, answer, error, status, draft, liveTrace]);
   const readReply = useEffectEvent((reply: Response) => {
-    if (open && voice.readAloud) voice.speak(spokenReply(reply));
+    if (!open || !voice.readAloud) return;
+    if (autoSpokenResponse.current) {
+      autoSpokenResponse.current = false;
+      return;
+    }
+    voice.speak(spokenReply(reply));
   });
   useEffect(() => {
     if (answer) readReply(answer);
@@ -116,10 +133,12 @@ export default function GenieChat() {
     await send(prompt.trim());
   }
 
-  async function send(requestedPrompt: string, fromCard?: Response) {
-    if (loading || voice.listening || !requestedPrompt) return;
+  async function send(requestedPrompt: string, fromCard?: Response, fromVoice = false) {
+    if (loading || (!fromVoice && voice.listening) || !requestedPrompt) return;
     voice.silence();
     voice.setNotice("");
+    followReply.current = true;
+    setDraft("");
     setLoading(true); setError("");
     setAnswer(null);
     setLiveTrace([]);
@@ -135,7 +154,6 @@ export default function GenieChat() {
       const requestState = { ...conversation.current };
       if (fromCard) {
         suggestions.current = displayedCards(fromCard);
-        requestState.search = fromCard.state?.search ?? "";
         delete requestState.pending_quantity;
         const limit = Number(fromCard.state?.max_total);
         if (limit && (!requestState.max_total || limit < Number(requestState.max_total))) {
@@ -154,9 +172,11 @@ export default function GenieChat() {
         headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         body: JSON.stringify({
           prompt: requestedPrompt,
+          ...(latitude && longitude ? { latitude: Number(latitude), longitude: Number(longitude) } : {}),
           context: turns.map(turn => turn.prompt),
           replies: turns.map(turn => turn.reply),
           recommendations: suggestions.current,
+          card_search: fromCard?.state?.search,
           state: requestState,
         }),
       });
@@ -166,28 +186,10 @@ export default function GenieChat() {
         try { detail = (JSON.parse(raw) as { detail?: string }).detail || detail; } catch { /* keep the friendly fallback */ }
         throw new Error(detail);
       }
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let data: Response | null = null;
-      let finished = false;
-      while (!finished) {
-        const chunk = await reader.read();
-        buffer += decoder.decode(chunk.value || new Uint8Array(), { stream: !chunk.done });
-        const blocks = buffer.split("\n\n");
-        buffer = blocks.pop() || "";
-        for (const block of blocks) {
-          const line = block.split("\n").find(item => item.startsWith("data: "));
-          if (!line) continue;
-          let event: Partial<Response> & { message?: string };
-          try { event = JSON.parse(line.slice(6)); } catch { continue; }
-          if (block.includes("event: error")) throw new Error(event.message || "Genie is unavailable right now.");
-          if (block.includes("event: trace") && event.message) setLiveTrace(previous => [...previous, event.message]);
-          if (block.includes("event: complete")) { data = event as Response; finished = true; break; }
-        }
-        if (chunk.done) break;
-      }
-      if (!data) throw new Error("Genie stream ended before a response was received.");
+      const data = await readGenieStream<Response>(
+        response.body, message => setLiveTrace(previous => [...previous, message]),
+        setDraft, window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      );
       conversation.current = data.state || {};
       const tracked = data.state?.tracked_order_id || "";
       if (tracked !== watch) setStatus("");
@@ -199,14 +201,18 @@ export default function GenieChat() {
       if (data.action === "search") {
         suggestions.current = displayedCards(data);
       }
-      setLiveTrace(data.trace ?? []);
+      setLiveTrace([]);
       setCelebrate(!!data.placed_order_id);
       setAnswer(data);
+      if (fromVoice) {
+        autoSpokenResponse.current = true;
+        voice.speak(spokenReply(data));
+      }
     } catch (reason) {
       const { max_total, search, tracked_order_id, last_dish } = conversation.current;
       conversation.current = { max_total, search, tracked_order_id, last_dish };
       setError(reason instanceof Error ? reason.message : "Genie is unavailable right now.");
-    } finally { setLoading(false); }
+    } finally { setDraft(""); setLoading(false); }
   }
 
   function displayedCards(response: Response) {
@@ -259,7 +265,10 @@ export default function GenieChat() {
           </div>
           <button className="genie-close" type="button" aria-label="Close Genie" onClick={closeChat}>×</button>
         </header>
-        <div ref={thread} className="genie-conversation" aria-live="polite">
+        <div ref={thread} className="genie-conversation" aria-live="polite" onScroll={event => {
+          const el = event.currentTarget;
+          followReply.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+        }}>
           {messages.length === 0 && <div className="genie-welcome">
             <span className="genie-welcome-icon">✦</span><h2>Hi, I’m Genie.</h2>
             <p>Ask in English or Hinglish, or tap the mic to dictate your order.</p>
@@ -268,19 +277,27 @@ export default function GenieChat() {
             <button type="button" className="genie-suggestion" disabled={voice.listening} onClick={() => send("Mumbai mein ₹300 ke andar veg dosa dikhao")}>Mumbai mein ₹300 ke andar veg dosa dikhao</button>
           </div>}
           {messages.map((message, index) => <div className={"genie-message " + message.role + (index === messages.length - 1 ? " incoming" : "")} key={message.id}><div className="genie-bubble">{message.content}{message.response && renderResults(message.response)}</div></div>)}
-          {loading && <div className="genie-message assistant" role="status"><div className="genie-bubble genie-progress"><div className="genie-typing"><span /><span /><span /> <em>Genie is working</em></div>{liveTrace.length > 0 && <div className="genie-live-trace">{liveTrace.map((step, index) => <span key={`${step}-${index}`}><i>✓</i>{step}</span>)}</div>}</div></div>}
-          {answer && <div className="genie-message assistant">
+          {(loading || answer) && <div className="genie-message assistant" aria-busy={loading}>
             <div className="genie-bubble genie-answer">
-              {answer.placed_order_id && <OrderSwoosh animate={celebrate} />}
-              {answer.preview ? <OrderPreview preview={answer.preview} restaurant={answer.preview_restaurant} /> : <p role="status">{answer.reply}</p>}
-              {answer.placed_order_id && <Link className="cart-restaurant-link" href="/orders">Track your order →</Link>}
-              {!!answer.trace?.length && <details className="genie-trace-details">
-                <summary>Show Genie’s actions</summary>
-                <div className="genie-trace-list" aria-label="Genie actions">
-                  {answer.trace.map((step, index) => <span key={index}><i>{index + 1}</i>{step}</span>)}
-                </div>
-              </details>}
-              {renderResults(answer)}
+              {loading && (draft
+                ? <p className="genie-draft" aria-hidden="true">{draft}</p>
+                : <div className="genie-typing"><span /><span /><span /> <em>Genie is working</em></div>)}
+              {loading && liveTrace.length > 0 && <div className="genie-live-trace">
+                {liveTrace.map((step, index) => <span key={index}><i>{index + 1}</i>{step}</span>)}
+              </div>}
+              {answer && <>
+                {answer.placed_order_id && <OrderSwoosh animate={celebrate} />}
+                {answer.preview ? <OrderPreview preview={answer.preview} restaurant={answer.preview_restaurant} /> : <p role="status">{answer.reply}</p>}
+                {answer.placed_order_id && <Link className="cart-restaurant-link" href="/orders">Track your order →</Link>}
+                {!!(answer.trace?.length || answer.tool_calls?.length) && <details className="genie-trace-details">
+                  <summary>Show Genie’s actions</summary>
+                  <div className="genie-trace-list" aria-label="Genie actions">
+                    {answer.trace?.map((step, index) => <span key={index}><i>{index + 1}</i>{step}</span>)}
+                    {!!answer.tool_calls?.length && <small>Tools used · {answer.tool_calls.join(" → ")}</small>}
+                  </div>
+                </details>}
+                {renderResults(answer)}
+              </>}
             </div>
           </div>}
           {error && <div className="genie-message assistant"><div className="genie-bubble genie-error" role="alert">{error}</div></div>}
@@ -294,14 +311,29 @@ export default function GenieChat() {
             <button type="button" disabled={busy} onClick={() => send("No")}>Not now</button>
           </div>}
         </div>
+        {voice.listening && <div className="genie-voice-capture" role="status" aria-live="polite">
+          <div className="genie-voice-card">
+            <span className="genie-voice-mic" aria-hidden="true">
+              <svg width="30" height="30" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" fill="none">
+                <rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6"/>
+              </svg>
+            </span>
+            <strong>Listening…</strong>
+            <small>Speak naturally, then tap stop when you’re finished.</small>
+            <p className={voice.transcript ? "" : "genie-voice-placeholder"}>
+              {voice.transcript || "Your words will appear here…"}
+            </p>
+            <button type="button" onClick={voice.dictate}>Stop &amp; send</button>
+          </div>
+        </div>}
         {watch && status && <div role="status" className="genie-tracking-status"><span className="genie-tracking-dot" />{status}</div>}
         <div className="voice-tools">
           <button type="button" aria-pressed={voice.readAloud} onClick={voice.toggle}>Read replies aloud {voice.readAloud ? "· On" : "· Off"}</button>
           {answer && !voice.listening && <button type="button" onClick={() => voice.speak(spokenReply(answer))}>▶ Play reply</button>}
           {answer && <button type="button" onClick={voice.silence}>Stop audio</button>}
         </div>
-        {(voice.notice || voice.listening) && <small className="voice-note" role="status">
-          {voice.listening ? <><span className="voice-wave" aria-hidden="true"><i /><i /><i /><i /><i /></span>Listening… Tap again to stop.</> : voice.notice}
+        {voice.notice && !voice.listening && <small className="voice-note" role="status">
+          {voice.notice}
         </small>}
         <form className="genie-input" onSubmit={ask}>
           <button type="button" className="mic-button" disabled={loading} aria-pressed={voice.listening}

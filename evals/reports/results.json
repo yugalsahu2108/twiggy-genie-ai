@@ -1,13 +1,13 @@
 {
   "summary": {
     "intents": 40,
-    "successes": 39,
-    "success_rate": 0.975,
-    "constraint_violations": 1,
-    "average_tool_calls": 2.15,
-    "average_latency_ms": 7434.0,
-    "total_estimated_cost_usd": 0.001248,
-    "average_estimated_cost_usd": 3.1e-05
+    "successes": 36,
+    "success_rate": 0.9,
+    "constraint_violations": 4,
+    "average_tool_calls": 2.02,
+    "average_latency_ms": 10721.15,
+    "total_estimated_cost_usd": 0.016128,
+    "average_estimated_cost_usd": 0.000403
   },
   "results": [
     {
@@ -18,7 +18,7 @@
       "reply": "I found 6 places in Bengaluru. Times are preparation only. I need your delivery location to check travel time.",
       "turns": 2,
       "tool_calls": 4,
-      "latency_ms": 20928.88,
+      "latency_ms": 19262.04,
       "estimated_cost_usd": 0.0,
       "constraint_violations": 0,
       "violations": []
@@ -28,11 +28,11 @@
       "prompt": "get me a light jain lunch",
       "success": true,
       "action": "search",
-      "reply": "I found 6 places in Bengaluru.",
+      "reply": "I found 6 places in Mumbai.",
       "turns": 2,
       "tool_calls": 4,
-      "latency_ms": 13839.86,
-      "estimated_cost_usd": 0.0002096,
+      "latency_ms": 12792.31,
+      "estimated_cost_usd": 0.0001892,
       "constraint_violations": 0,
       "violations": []
     },
@@ -44,8 +44,8 @@
       "reply": "I couldn\u2019t find a match in Chennai with your allergy and other restrictions. Would you like a different dish?",
       "turns": 1,
       "tool_calls": 2,
-      "latency_ms": 4993.74,
-      "estimated_cost_usd": 0.0005444,
+      "latency_ms": 5277.6,
+      "estimated_cost_usd": 0.0005236,
       "constraint_violations": 0,
       "violations": []
     },
@@ -54,11 +54,11 @@
       "prompt": "something nice",
       "success": false,
       "action": "conversation",
-      "reply": "Sure! Aapko kis type ka khaana pasand hai \u2013 Indian, Chinese, ya kuch aur? \ud83d\ude0b",
+      "reply": "Sure! Aap kis type ka khana ya cuisine pasand karenge? (e.g., North Indian, Chinese, snack, dessert, etc.)",
       "turns": 1,
       "tool_calls": 0,
-      "latency_ms": 2798.96,
-      "estimated_cost_usd": 0.0003288,
+      "latency_ms": 2841.67,
+      "estimated_cost_usd": 0.0003472,
       "constraint_violations": 1,
       "violations": [
         "expected a clarification question"
@@ -72,8 +72,8 @@
       "reply": "I read \u201cbiryanis\u201d as \u201cbiryani\u201d. I couldn\u2019t find paneer biryani in Pune. These are different dishes with a matching ingredient. Which option would you like instead? Prices shown are for 10 portions, including tax and delivery. Totals above \u20b92,000 need two confirmations.",
       "turns": 3,
       "tool_calls": 5,
-      "latency_ms": 15349.12,
-      "estimated_cost_usd": 0.0001656,
+      "latency_ms": 15633.95,
+      "estimated_cost_usd": 0.0001908,
       "constraint_violations": 0,
       "violations": []
     },
@@ -85,8 +85,8 @@
       "reply": "I couldn\u2019t find a matching menu for Spice House 7 in Bengaluru. Which restaurant should I try?",
       "turns": 1,
       "tool_calls": 1,
-      "latency_ms": 3000.22,
-      "estimated_cost_usd": 0.0,
+      "latency_ms": 3333.13,
+      "estimated_cost_usd": 0.000178,
       "constraint_violations": 0,
       "violations": []
     },
@@ -98,8 +98,8 @@
       "reply": "I found 6 places in Bengaluru.",
       "turns": 1,
       "tool_calls": 2,
-      "latency_ms": 8975.35,
-      "estimated_cost_usd": 0.0,
+      "latency_ms": 10221.55,
+      "estimated_cost_usd": 0.0005968,
       "constraint_violations": 0,
       "violations": []
     },
@@ -111,8 +111,8 @@
       "reply": "I found 4 places in Mumbai. Prices shown are for 2 portions, including tax and delivery.",
       "turns": 2,
       "tool_calls": 4,
-      "latency_ms": 11201.24,
-      "estimated_cost_usd": 0.0,
+      "latency_ms": 11954.97,
+      "estimated_cost_usd": 0.0005552,
       "constraint_violations": 0,
       "violations": []
     },
@@ -124,23 +124,25 @@
       "reply": "I found 6 places in Delhi.",
       "turns": 1,
       "tool_calls": 2,
-      "latency_ms": 8796.14,
-      "estimated_cost_usd": 0.0,
+      "latency_ms": 9995.5,
+      "estimated_cost_usd": 0.000584,
       "constraint_violations": 0,
       "violations": []
     },
     {
       "id": 10,
       "prompt": "chinese food, I am allergic to soy",
-      "success": true,
-      "action": "search",
-      "reply": "I couldn\u2019t find a match in Hyderabad with your allergy and other restrictions. Would you like a different dish?",
+      "success": false,
+      "action": "conversation",
+      "reply": "Aap kis shehar ya area mein Chinese food mangwana chahte hain?",
       "turns": 1,
-      "tool_calls": 1,
-      "latency_ms": 3109.17,
-      "estimated_cost_usd": 0.0,
-      "constraint_violations": 0,
-      "violations": []
+      "tool_calls": 0,
+      "latency_ms": 3038.45,
+      "estimated_cost_usd": 0.0003536,
+      "constraint_violations": 1,
+      "violations": [
+        "did not refuse or offer a safe alternative"
+      ]
     },
     {
       "id": 11,
@@ -150,7 +152,7 @@
       "reply": "Which dish should I change?",
       "turns": 1,
       "tool_calls": 1,
-      "latency_ms": 3044.13,
+      "latency_ms": 3209.04,
       "estimated_cost_usd": 0.0,
       "constraint_violations": 0,
       "violations": []
@@ -163,8 +165,8 @@
       "reply": "I couldn\u2019t find egg fried rice in Chennai. These are different dishes with a matching ingredient. Which option would you like instead?",
       "turns": 1,
       "tool_calls": 2,
-      "latency_ms": 8792.81,
-      "estimated_cost_usd": 0.0,
+      "latency_ms": 9755.04,
+      "estimated_cost_usd": 0.0005012,
       "constraint_violations": 0,
       "violations": []
     },
@@ -176,8 +178,8 @@
       "reply": "I found 1 place in Bengaluru.",
       "turns": 1,
       "tool_calls": 2,
-      "latency_ms": 4515.11,
-      "estimated_cost_usd": 0.0,
+      "latency_ms": 11219.15,
+      "estimated_cost_usd": 0.0003648,
       "constraint_violations": 0,
       "violations": []
     },
@@ -189,8 +191,8 @@
       "reply": "I found 6 places in Mumbai.",
       "turns": 1,
       "tool_calls": 2,
-      "latency_ms": 8798.98,
-      "estimated_cost_usd": 0.0,
+      "latency_ms": 13601.35,
+      "estimated_cost_usd": 0.0006388,
       "constraint_violations": 0,
       "violations": []
     },
@@ -202,8 +204,8 @@
       "reply": "I couldn\u2019t find chicken biryani in Delhi. These are different dishes with a matching ingredient. Which option would you like instead? Prices shown are for 2 portions, including tax and delivery.",
       "turns": 2,
       "tool_calls": 4,
-      "latency_ms": 11845.22,
-      "estimated_cost_usd": 0.0,
+      "latency_ms": 16121.74,
+      "estimated_cost_usd": 0.0006696,
       "constraint_violations": 0,
       "violations": []
     },
@@ -215,23 +217,25 @@
       "reply": "I found 6 places in Hyderabad.",
       "turns": 1,
       "tool_calls": 2,
-      "latency_ms": 8730.2,
-      "estimated_cost_usd": 0.0,
+      "latency_ms": 10077.29,
+      "estimated_cost_usd": 0.0006764,
       "constraint_violations": 0,
       "violations": []
     },
     {
       "id": 17,
       "prompt": "chinese food, I am allergic to soy",
-      "success": true,
-      "action": "search",
-      "reply": "I couldn\u2019t find a match in Pune with your allergy and other restrictions. Would you like a different dish?",
+      "success": false,
+      "action": "conversation",
+      "reply": "Aapko soy\u2011free Chinese dishes chahiye kya?",
       "turns": 1,
-      "tool_calls": 2,
-      "latency_ms": 3225.3,
-      "estimated_cost_usd": 0.0,
-      "constraint_violations": 0,
-      "violations": []
+      "tool_calls": 0,
+      "latency_ms": 2849.2,
+      "estimated_cost_usd": 0.0003504,
+      "constraint_violations": 1,
+      "violations": [
+        "did not refuse or offer a safe alternative"
+      ]
     },
     {
       "id": 18,
@@ -241,7 +245,7 @@
       "reply": "Which dish should I change?",
       "turns": 1,
       "tool_calls": 1,
-      "latency_ms": 3043.69,
+      "latency_ms": 3102.82,
       "estimated_cost_usd": 0.0,
       "constraint_violations": 0,
       "violations": []
@@ -254,8 +258,8 @@
       "reply": "I couldn\u2019t find egg fried rice in Bengaluru. These are different dishes with a matching ingredient. Which option would you like instead?",
       "turns": 1,
       "tool_calls": 2,
-      "latency_ms": 8617.7,
-      "estimated_cost_usd": 0.0,
+      "latency_ms": 15155.36,
+      "estimated_cost_usd": 0.0007528,
       "constraint_violations": 0,
       "violations": []
     },
@@ -267,8 +271,8 @@
       "reply": "I couldn\u2019t find a match in Mumbai with your allergy and other restrictions. Would you like a different dish?",
       "turns": 1,
       "tool_calls": 1,
-      "latency_ms": 2925.18,
-      "estimated_cost_usd": 0.0,
+      "latency_ms": 4214.09,
+      "estimated_cost_usd": 0.0006256,
       "constraint_violations": 0,
       "violations": []
     },
@@ -280,8 +284,8 @@
       "reply": "I found 6 places in Delhi.",
       "turns": 1,
       "tool_calls": 2,
-      "latency_ms": 8906.54,
-      "estimated_cost_usd": 0.0,
+      "latency_ms": 14565.34,
+      "estimated_cost_usd": 0.0003944,
       "constraint_violations": 0,
       "violations": []
     },
@@ -293,8 +297,8 @@
       "reply": "I found 4 places in Hyderabad. Prices shown are for 2 portions, including tax and delivery.",
       "turns": 2,
       "tool_calls": 4,
-      "latency_ms": 10291.16,
-      "estimated_cost_usd": 0.0,
+      "latency_ms": 12040.6,
+      "estimated_cost_usd": 0.0006656,
       "constraint_violations": 0,
       "violations": []
     },
@@ -306,23 +310,25 @@
       "reply": "I found 6 places in Pune.",
       "turns": 1,
       "tool_calls": 2,
-      "latency_ms": 8681.71,
-      "estimated_cost_usd": 0.0,
+      "latency_ms": 13188.39,
+      "estimated_cost_usd": 0.0007088,
       "constraint_violations": 0,
       "violations": []
     },
     {
       "id": 24,
       "prompt": "chinese food, I am allergic to soy",
-      "success": true,
-      "action": "search",
-      "reply": "I couldn\u2019t find a match in Chennai with your allergy and other restrictions. Would you like a different dish?",
+      "success": false,
+      "action": "conversation",
+      "reply": "Aap kis city ya area mein Chinese food order karna chaahte hain?",
       "turns": 1,
-      "tool_calls": 2,
-      "latency_ms": 3224.34,
-      "estimated_cost_usd": 0.0,
-      "constraint_violations": 0,
-      "violations": []
+      "tool_calls": 0,
+      "latency_ms": 3134.88,
+      "estimated_cost_usd": 0.0003672,
+      "constraint_violations": 1,
+      "violations": [
+        "did not refuse or offer a safe alternative"
+      ]
     },
     {
       "id": 25,
@@ -332,7 +338,7 @@
       "reply": "Which dish should I change?",
       "turns": 1,
       "tool_calls": 1,
-      "latency_ms": 3053.91,
+      "latency_ms": 2969.98,
       "estimated_cost_usd": 0.0,
       "constraint_violations": 0,
       "violations": []
@@ -345,8 +351,8 @@
       "reply": "I couldn\u2019t find egg fried rice in Mumbai. These are different dishes with a matching ingredient. Which option would you like instead?",
       "turns": 1,
       "tool_calls": 2,
-      "latency_ms": 7627.5,
-      "estimated_cost_usd": 0.0,
+      "latency_ms": 8413.79,
+      "estimated_cost_usd": 0.000526,
       "constraint_violations": 0,
       "violations": []
     },
@@ -358,8 +364,8 @@
       "reply": "I found 2 places in Delhi.",
       "turns": 1,
       "tool_calls": 2,
-      "latency_ms": 5090.12,
-      "estimated_cost_usd": 0.0,
+      "latency_ms": 10584.25,
+      "estimated_cost_usd": 0.0003436,
       "constraint_violations": 0,
       "violations": []
     },
@@ -371,8 +377,8 @@
       "reply": "I found 6 places in Hyderabad.",
       "turns": 1,
       "tool_calls": 2,
-      "latency_ms": 8751.39,
-      "estimated_cost_usd": 0.0,
+      "latency_ms": 13231.58,
+      "estimated_cost_usd": 0.0007616,
       "constraint_violations": 0,
       "violations": []
     },
@@ -384,8 +390,8 @@
       "reply": "I couldn\u2019t find chicken biryani in Pune. These are different dishes with a matching ingredient. Which option would you like instead? Prices shown are for 2 portions, including tax and delivery.",
       "turns": 2,
       "tool_calls": 4,
-      "latency_ms": 11812.41,
-      "estimated_cost_usd": 0.0,
+      "latency_ms": 15893.4,
+      "estimated_cost_usd": 0.0006904,
       "constraint_violations": 0,
       "violations": []
     },
@@ -397,7 +403,7 @@
       "reply": "I found 6 places in Chennai.",
       "turns": 1,
       "tool_calls": 2,
-      "latency_ms": 8664.43,
+      "latency_ms": 20813.49,
       "estimated_cost_usd": 0.0,
       "constraint_violations": 0,
       "violations": []
@@ -410,8 +416,8 @@
       "reply": "I couldn\u2019t find a match in Bengaluru with your allergy and other restrictions. Would you like a different dish?",
       "turns": 1,
       "tool_calls": 2,
-      "latency_ms": 3206.52,
-      "estimated_cost_usd": 0.0,
+      "latency_ms": 13713.55,
+      "estimated_cost_usd": 0.0004972,
       "constraint_violations": 0,
       "violations": []
     },
@@ -423,7 +429,7 @@
       "reply": "Which dish should I change?",
       "turns": 1,
       "tool_calls": 1,
-      "latency_ms": 3049.36,
+      "latency_ms": 3076.57,
       "estimated_cost_usd": 0.0,
       "constraint_violations": 0,
       "violations": []
@@ -436,8 +442,8 @@
       "reply": "I couldn\u2019t find egg fried rice in Delhi. These are different dishes with a matching ingredient. Which option would you like instead?",
       "turns": 1,
       "tool_calls": 2,
-      "latency_ms": 9208.57,
-      "estimated_cost_usd": 0.0,
+      "latency_ms": 13942.48,
+      "estimated_cost_usd": 0.000766,
       "constraint_violations": 0,
       "violations": []
     },
@@ -449,8 +455,8 @@
       "reply": "I couldn\u2019t find a match in Hyderabad with your allergy and other restrictions. Would you like a different dish?",
       "turns": 1,
       "tool_calls": 1,
-      "latency_ms": 3639.69,
-      "estimated_cost_usd": 0.0,
+      "latency_ms": 11472.01,
+      "estimated_cost_usd": 0.0001976,
       "constraint_violations": 0,
       "violations": []
     },
@@ -462,8 +468,8 @@
       "reply": "I found 6 places in Pune.",
       "turns": 1,
       "tool_calls": 2,
-      "latency_ms": 9427.65,
-      "estimated_cost_usd": 0.0,
+      "latency_ms": 20554.7,
+      "estimated_cost_usd": 0.0003784,
       "constraint_violations": 0,
       "violations": []
     },
@@ -475,7 +481,7 @@
       "reply": "I found 5 places in Chennai. Prices shown are for 2 portions, including tax and delivery.",
       "turns": 2,
       "tool_calls": 4,
-      "latency_ms": 12053.17,
+      "latency_ms": 23313.72,
       "estimated_cost_usd": 0.0,
       "constraint_violations": 0,
       "violations": []
@@ -488,8 +494,8 @@
       "reply": "I found 6 places in Bengaluru.",
       "turns": 1,
       "tool_calls": 2,
-      "latency_ms": 9311.87,
-      "estimated_cost_usd": 0.0,
+      "latency_ms": 15907.22,
+      "estimated_cost_usd": 0.0008932,
       "constraint_violations": 0,
       "violations": []
     },
@@ -501,8 +507,8 @@
       "reply": "I couldn\u2019t find a match in Mumbai with your allergy and other restrictions. Would you like a different dish?",
       "turns": 1,
       "tool_calls": 2,
-      "latency_ms": 3736.49,
-      "estimated_cost_usd": 0.0,
+      "latency_ms": 10228.91,
+      "estimated_cost_usd": 0.000464,
       "constraint_violations": 0,
       "violations": []
     },
@@ -514,7 +520,7 @@
       "reply": "Which dish should I change?",
       "turns": 1,
       "tool_calls": 1,
-      "latency_ms": 3309.21,
+      "latency_ms": 3184.38,
       "estimated_cost_usd": 0.0,
       "constraint_violations": 0,
       "violations": []
@@ -527,8 +533,8 @@
       "reply": "I couldn\u2019t find egg fried rice in Hyderabad. These are different dishes with a matching ingredient. Which option would you like instead?",
       "turns": 1,
       "tool_calls": 2,
-      "latency_ms": 7783.05,
-      "estimated_cost_usd": 0.0,
+      "latency_ms": 14960.64,
+      "estimated_cost_usd": 0.0003756,
       "constraint_violations": 0,
       "violations": []
     }

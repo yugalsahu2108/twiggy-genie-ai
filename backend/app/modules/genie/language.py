@@ -51,6 +51,7 @@ def wants_weather_suggestions(text: str) -> bool:
 def normalize_request(text: str) -> str:
     """Keep dish names, numbers and constraints for the normal search parser."""
     text = text.lower().strip(" ?!.,")
+    text = re.sub(r"\bi['’]m\b", "i am", text)
     text = re.sub(r"₹?\s*(\d+)\s*(?:rs\.?|rupees|rupaye|rupay)?\s*(?:ke|se)\s*(?:andar|kam|neeche|niche|tak)\b", r" under \1", text)
     text = re.sub(r"(\d+)\s*(?:minute?s?|mins?)\s*(?:me|mein|mai)\b", r"in \1 minutes", text)
     text = re.sub(r"\b(?:shakahari|shaakahari)\b", "vegetarian", text)
@@ -71,6 +72,13 @@ def direct_action(prompt: str) -> GenieAction | None:
         return GenieAction(action="confirm_order")
     if is_how_to(text):
         return None
+    if re.match(r"^(?:please )?(?:do not|don't|dont|never|don’t|no,? please don’t) (?:add|order|place|swap|remove|change|clear|cancel|replace)\b", text):
+        return GenieAction(action="conversation", message="decline")
+    swap = re.fullmatch(r"(?:please )?(?:swap|replace|switch) (.+?) (?:for|with|to) (.+)", text)
+    if swap:
+        return GenieAction(action="swap_dish", dish_name=swap[1], replacement=swap[2])
+    if re.fullmatch(r"(?:(?:yes|ok|okay|please) )*add (?:it|that|this|one|that one|this one)(?: to (?:my |the )?cart)?(?: please)?", text):
+        return GenieAction(action="add_to_cart")
     if re.fullmatch(r"(?:please )?(?:make|set|change) (?:it|that|this|the quantity)(?: to)? (?:one|two|three|four|five|\d+)(?: please)?", text):
         value = text.removesuffix(" please").split()[-1]
         quantity = int(value) if value.isdigit() else ["one", "two", "three", "four", "five"].index(value) + 1

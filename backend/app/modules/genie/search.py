@@ -15,24 +15,30 @@ from app.modules.genie.selection import requested_quantity
 from app.utils.pricing import calculate_order_totals
 
 
-_ALLERGEN = r"peanuts?|groundnuts?|tree[ _-]nuts?|soy(?:a|beans?)?|dairy|milk|gluten|shellfish|eggs?"
+_ALLERGEN = r"(?:peanuts?|groundnuts?|tree[ _-]nuts?|nuts?|soy(?:a|beans?)?|dairy|milk|gluten|shellfish|eggs?)"
+_LIST = rf"{_ALLERGEN}(?:\s*(?:[,/&](?:\s*(?:and|or)\b)?|\band\b|\bor\b)\s*{_ALLERGEN})*"
 _EXCLUSION = re.compile(
-    rf"\b(?:without|no|avoid|allergic to|exclude)\s+({_ALLERGEN}(?:\s*(?:,|and|or)\s*(?:{_ALLERGEN}))*)\b"
-    rf"|\b({_ALLERGEN})[ -]free\b", re.I,
+    rf"\b(?:without|no|avoid|allergic to|allergy to|exclude|free of|free from)\s+({_LIST})\b"
+    rf"|\b({_LIST})[ -](?:free|allerg(?:y|ies))\b", re.I,
 )
 _VENUE = re.compile(r"\b(?:from|at)\s+([a-z][\w'’-]*(?:\s+[\w'’-]+){1,5}\s+\d+)\b", re.I)
 
 
 def exclusions(text: str) -> set[str]:
-    return {
+    blocked = {
         normalize_allergen(name)
         for match in _EXCLUSION.finditer(text)
         for name in re.findall(_ALLERGEN, match[1] or match[2], re.I)
     }
+    if blocked & {"nut", "nuts"}:
+        blocked.difference_update({"nut", "nuts"})
+        blocked.update({"tree_nut", "peanut"})
+    return blocked
 
 
 def without_exclusions(text: str) -> str:
-    return _EXCLUSION.sub(" ", text).strip()
+    clean = _EXCLUSION.sub(" ", text).strip()
+    return re.sub(r"\bi(?:'m| am| have)(?: an?)?\s*[,.;]*$", "", clean, flags=re.I).strip(" ,.")
 
 
 class SearchPlan(BaseModel):
@@ -49,6 +55,11 @@ class SearchPlan(BaseModel):
             return cls.model_validate_json(state.get("search", ""), strict=True)
         except ValidationError:
             return cls()
+
+    def apply_restrictions(self, previous: "SearchPlan") -> None:
+        self.excluded = sorted(set(self.excluded).union(previous.excluded))
+        diets = ("jain", "veg", "eggetarian", "nonveg", None)
+        self.intent.diet = min(self.intent.diet, previous.intent.diet, key=diets.index)
 
 
 def plan_search(prompt: str, parsed: GenieIntent, state: dict[str, str], context: list[str]) -> SearchPlan:
@@ -79,14 +90,15 @@ def plan_search(prompt: str, parsed: GenieIntent, state: dict[str, str], context
         spice = "mild"
     elif re.search(r"\b(?:spicy|hot and spicy)\b", prompt):
         spice = "spicy"
-    excluded = set(last.excluded)
+    excluded = set()
     for turn in [*context, prompt]:
         excluded.update(exclusions(turn))
-    return SearchPlan(
+    # Model guesses and dish words (e.g. "chicken") must not relax a previous diet.
+    plan = SearchPlan(
         intent=GenieIntent(
             query=query, city=local.city or parsed.city or last.intent.city,
             cuisine=local.cuisine or inherited.cuisine or (parsed.cuisine if not query and not plan_is_broad(prompt) else None),
-            diet=local.diet or parsed.diet or last.intent.diet,
+            diet=local.diet or parsed.diet,
             min_rating=parsed.min_rating if parsed.min_rating is not None else inherited.min_rating,
             max_price=limit, max_eta=eta,
         ),
@@ -94,6 +106,8 @@ def plan_search(prompt: str, parsed: GenieIntent, state: dict[str, str], context
         spice=spice, excluded=sorted(excluded),
         venue=venue[1] if venue else (last.venue if refinement else ""),
     )
+    plan.apply_restrictions(last)
+    return plan
 
 
 def plan_is_broad(prompt: str) -> bool:

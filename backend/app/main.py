@@ -1,4 +1,5 @@
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -18,7 +19,8 @@ from app.modules.genie.router import router as genie_router
 from app.modules.group_orders.router import router as group_orders_router
 
 from app.core.config import settings
-from app.db.database import get_db
+from app.db.database import AsyncSessionLocal, get_db
+from app.simulator.order_simulator import run_simulator
 
 
 app = FastAPI(
@@ -92,7 +94,15 @@ app.mount("/", mcp_http_app)
 async def application_lifespan(_app):
     session_manager = mcp_server._lowlevel_server._session_manager
     async with session_manager.run():
-        yield
+        step = settings.ORDER_SIMULATOR_STEP_SECONDS
+        worker = asyncio.create_task(run_simulator(AsyncSessionLocal, step)) if step else None
+        try:
+            yield
+        finally:
+            if worker:
+                worker.cancel()
+                with suppress(asyncio.CancelledError):
+                    await worker
 
 
 app.router.lifespan_context = application_lifespan

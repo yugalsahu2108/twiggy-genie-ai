@@ -4,7 +4,7 @@ type Recognizer = {
   lang: string;
   interimResults: boolean;
   continuous: boolean;
-  onresult: (event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+  onresult: (event: { results: ArrayLike<ArrayLike<{ transcript: string; isFinal?: boolean }>> }) => void;
   onerror: (event: { error: string }) => void;
   onend: () => void;
   start(): void;
@@ -17,10 +17,18 @@ type SpeechWindow = Window & {
   webkitSpeechRecognition?: new () => Recognizer;
 };
 
-export function useGenieVoice(open: boolean, setPrompt: (text: string) => void) {
+export function useGenieVoice(
+  open: boolean,
+  setPrompt: (text: string) => void,
+  onTranscript?: (text: string) => void,
+) {
   const active = useRef<Recognizer | null>(null);
+  const keepListening = useRef(false);
+  const finalTranscript = useRef("");
+  const visibleTranscript = useRef("");
   const speaking = useRef<SpeechSynthesisUtterance | null>(null);
   const [listening, setListening] = useState(false);
+  const [transcript, setTranscript] = useState("");
   const [readAloud, setReadAloud] = useState(false);
   const [notice, setNotice] = useState("");
 
@@ -36,16 +44,29 @@ export function useGenieVoice(open: boolean, setPrompt: (text: string) => void) 
     return () => {
       const mic = active.current;
       active.current = null;
+      keepListening.current = false;
       mic?.abort();
       silence();
       setListening(false);
+      setTranscript("");
       setNotice("");
     };
   }, [open]);
 
+  function stopAndSend() {
+    keepListening.current = false;
+    const mic = active.current;
+    if (mic) {
+      mic.stop();
+      return;
+    }
+    const text = finalTranscript.current.trim() || visibleTranscript.current.trim();
+    if (text && onTranscript) onTranscript(text);
+  }
+
   function dictate() {
-    if (active.current) {
-      active.current.stop();
+    if (active.current || keepListening.current) {
+      stopAndSend();
       return;
     }
     setNotice("");
@@ -61,37 +82,87 @@ export function useGenieVoice(open: boolean, setPrompt: (text: string) => void) 
     }
     silence();
     try {
-      const mic = new Recognition();
-      mic.lang = "en-IN";
-      mic.continuous = false;
-      mic.interimResults = false;
-      active.current = mic;
-      mic.onresult = event => {
-        if (active.current !== mic) return;
-        const text = event.results[0]?.[0]?.transcript.trim();
-        if (!text || text.length > 300) setNotice("Please try a shorter request.");
-        else {
+      keepListening.current = true;
+      finalTranscript.current = "";
+      visibleTranscript.current = "";
+      setTranscript("");
+
+      const startRecognition = () => {
+        if (!keepListening.current) return;
+        const mic = new Recognition();
+        mic.lang = "en-IN";
+        mic.continuous = true;
+        mic.interimResults = true;
+        active.current = mic;
+        mic.onresult = event => {
+          if (active.current !== mic) return;
+          let interim = "";
+          for (let index = 0; index < event.results.length; index += 1) {
+            const phrase = event.results[index]?.[0]?.transcript?.trim() || "";
+            if (!phrase) continue;
+            if (event.results[index]?.[0]?.isFinal) {
+              finalTranscript.current = `${finalTranscript.current} ${phrase}`.trim();
+            } else {
+              interim = `${interim} ${phrase}`.trim();
+            }
+          }
+          const text = `${finalTranscript.current} ${interim}`.trim();
+          if (text.length > 300) {
+            keepListening.current = false;
+            setNotice("Please keep the request under 300 characters.");
+            mic.stop();
+            return;
+          }
+          visibleTranscript.current = text;
+          setTranscript(text);
           setPrompt(text);
-          setNotice("Check the words, then press send.");
-        }
-      };
-      mic.onerror = event => {
-        if (active.current !== mic) return;
-        setNotice(event.error === "not-allowed" ? "Allow microphone access in your browser or type below."
-          : "Couldn’t hear that. Try again or type your request.");
-      };
-      mic.onend = () => {
-        if (active.current === mic) {
+        };
+        mic.onerror = event => {
+          if (active.current !== mic) return;
+          if (event.error === "not-allowed") {
+            keepListening.current = false;
+            setNotice("Allow microphone access in your browser or type below.");
+          } else if (event.error !== "no-speech") {
+            setNotice("Couldn’t hear that. Keep speaking or tap stop to send.");
+          }
+        };
+        mic.onend = () => {
+          if (active.current !== mic) return;
           active.current = null;
+          if (keepListening.current) {
+            window.setTimeout(startRecognition, 0);
+            return;
+          }
           setListening(false);
+          const text = finalTranscript.current.trim() || visibleTranscript.current.trim();
+          if (!text) {
+            setTranscript("");
+            setNotice("I didn’t catch anything. Try again or type your request.");
+          } else if (onTranscript) {
+            setNotice("Sending your request…");
+            onTranscript(text);
+            setTranscript("");
+          } else {
+            setNotice("Check the words, then press send.");
+          }
+        };
+        try {
+          mic.start();
+          setListening(true);
+          setNotice("Listening… tap stop when you’re finished.");
+        } catch {
+          active.current = null;
+          keepListening.current = false;
+          setListening(false);
+          setNotice("Couldn’t start your microphone. Try again or type your request.");
         }
       };
-      mic.start();
-      setListening(true);
+      startRecognition();
     } catch {
       active.current = null;
+      keepListening.current = false;
       setListening(false);
-      setNotice("Couldn’t start your microphone. Try typing instead.");
+      setNotice("Couldn’t start your microphone. Try again or type your request.");
     }
   }
 
@@ -119,5 +190,5 @@ export function useGenieVoice(open: boolean, setPrompt: (text: string) => void) 
     setReadAloud(!readAloud);
   }
 
-  return { listening, dictate, readAloud, toggle, speak, silence, notice, setNotice };
+  return { listening, dictate, readAloud, toggle, speak, silence, notice, setNotice, transcript };
 }

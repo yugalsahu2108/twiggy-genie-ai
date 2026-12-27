@@ -13,6 +13,8 @@ class OrderPreviewItem(BaseModel):
 
 
 class OrderPreviewResponse(BaseModel):
+    eta_minutes: int | None = None
+    eta_basis: str | None = None
     max_total: int | None = None
     exceeds_default_budget: bool = False
     confirmation_id: UUID

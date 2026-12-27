@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.modules.confirmation.schemas import OrderPreviewResponse
 from app.modules.restaurants.schemas import RestaurantSummary
@@ -11,6 +11,12 @@ class GenieSearchRequest(BaseModel):
     context: list[Annotated[str, Field(max_length=300)]] = Field(default_factory=list, max_length=8)
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)
+
+    @model_validator(mode="after")
+    def paired_location(self):
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError("Provide latitude and longitude together.")
+        return self
 
 
 class GenieAddToCartRequest(BaseModel):
@@ -36,6 +42,7 @@ class GenieRecommendationInput(BaseModel):
 
 
 class GenieAgentRequest(GenieSearchRequest):
+    card_search: str | None = Field(default=None, max_length=4096)
     # Optional, aligned with context. Only conversational answers belong here.
     replies: list[Annotated[str, Field(max_length=900)]] = Field(default_factory=list, max_length=8)
     recommendations: list[GenieRecommendationInput] = Field(default_factory=list, max_length=20)

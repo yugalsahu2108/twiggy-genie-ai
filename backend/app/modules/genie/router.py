@@ -3,7 +3,7 @@ import asyncio
 from contextlib import suppress
 import re
 from uuid import UUID
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 
 from fastapi import APIRouter, Depends, HTTPException
 from app.modules.cart.schemas import AddCartItemRequest, UpdateCartItemRequest
@@ -40,6 +40,17 @@ def _sse(event: str, payload: object) -> str:
     return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
+def _finish_stream(response: GenieAgentResponse | GenieSearchResponse, draft: str = "") -> Iterator[str]:
+    # Commerce replies depend on validated tool results. Keep structured UI
+    # state exclusively in the last event, even if the reply arrived early.
+    if not response.reply.startswith(draft):
+        yield _sse("reset", {})
+        draft = ""
+    for part in re.findall(r"\s*\S+|\s+$", response.reply[len(draft):]):
+        yield _sse("delta", {"text": part})
+    yield _sse("complete", response.model_dump(mode="json"))
+
+
 def _conversation_reply(prompt: str) -> str | None:
     """Local answers for common questions when no model is available."""
     text = re.sub(r"[^a-z ]", " ", prompt.lower()).strip()
@@ -68,6 +79,17 @@ def _conversation_reply(prompt: str) -> str | None:
     return None
 
 
+def _clarification(prompt: str) -> str | None:
+    text = " ".join(prompt.casefold().strip(" !?.,").split())
+    if re.fullmatch(
+        r"(?:(?:please|i want|find me|order|get me|suggest) )*"
+        r"(?:something(?: nice| good| tasty)?|anything(?: is fine)?|surprise me|"
+        r"i(?: am|'m|m) hungry|food)(?: please)?", text,
+    ):
+        return "What kind of food would you like?"
+    return None
+
+
 @router.post("/search", response_model=GenieSearchResponse)
 async def genie_search(payload: GenieSearchRequest, db: AsyncSession = Depends(get_db)) -> GenieSearchResponse:
     return await _search(payload, db)
@@ -77,11 +99,9 @@ async def _search(payload, db, emit=None, profile=None, providers: ProviderTurn 
     conversation_reply = _conversation_reply(payload.prompt)
     if conversation_reply:
         return GenieSearchResponse(reply=conversation_reply, filters={}, trace=["Preparing a conversational reply"], restaurants=[])
-    normalized_prompt = re.sub(r"[^a-z ]", " ", payload.prompt.lower()).strip()
-    normalized_prompt = re.sub(r"\s+", " ", normalized_prompt)
-    if normalized_prompt in {"something nice", "anything", "anything is fine", "surprise me", "i am hungry", "im hungry", "food"}:
+    if question := _clarification(payload.prompt):
         return GenieSearchResponse(
-            reply="What kind of food would you like? Tell me a dish, cuisine, city, budget, or delivery time.",
+            reply=question,
             filters={},
             trace=["Understanding your request", "Waiting for a food preference"],
             restaurants=[],
@@ -135,10 +155,7 @@ async def _search(payload, db, emit=None, profile=None, providers: ProviderTurn 
         latitude, longitude = getattr(profile, "latitude", None), getattr(profile, "longitude", None)
     weather = None
     if weather_mode:
-        weather = await current_weather(
-            intent.city or getattr(profile, "city", None),
-            latitude, longitude,
-        )
+        weather = await current_weather(intent.city or getattr(profile, "city", None))
     trace = ["Interpreting your search locally" if providers.local_search else "Understanding your request"]
     if providers.blocked and providers.local_search:
         trace[0] += " · AI rate limit reached"
@@ -192,8 +209,8 @@ async def _search(payload, db, emit=None, profile=None, providers: ProviderTurn 
             reply += f" Prices shown are for {plan.quantity} portions, including tax and delivery."
         if any(r.featured_dish.estimated_total > 2000 for r in recommendations):
             reply += " Totals above ₹2,000 need two confirmations."
-        if intent.max_eta and (latitude is None or longitude is None):
-            reply += " Times are preparation only. I need your delivery location to check travel time."
+        if any(r.eta_basis == "city_center" for r in recommendations):
+            reply += " Delivery estimates use the city centre. Choose “Use my location” for a closer estimate."
         if weather is None and weather_mode:
             reply += " Live weather is unavailable, so I used the time of day instead."
     elif weather is None and weather_mode:
@@ -206,7 +223,7 @@ async def _search(payload, db, emit=None, profile=None, providers: ProviderTurn 
 
 @router.post("/search/stream")
 async def genie_search_stream(payload: GenieSearchRequest, db: AsyncSession = Depends(get_db)) -> StreamingResponse:
-    """Stream safe, user-facing progress events and the final structured response."""
+    """Stream the search trace, reply text and final recommendations."""
     async def events() -> AsyncIterator[str]:
         yield _sse("trace", {"message": "Understanding your request"})
         queue = asyncio.Queue()
@@ -225,12 +242,13 @@ async def genie_search_stream(payload: GenieSearchRequest, db: AsyncSession = De
                 await task
         for step in response.trace[2:]:
             yield _sse("trace", {"message": step})
-        yield _sse("complete", response.model_dump(mode="json"))
+        for event in _finish_stream(response):
+            yield event
 
     return StreamingResponse(
         events(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
     )
 
 
@@ -279,11 +297,13 @@ async def genie_agent(
     payload: GenieAgentRequest,
     user=Depends(get_current_app_user),
     db: AsyncSession = Depends(get_db),
-    emit=None,
 ) -> GenieAgentResponse:
     """Interpret and execute one complete Genie action on the server."""
-    providers = ProviderTurn(emit)
-    answer = await _run_agent(payload, user, db, emit, providers)
+    return await _agent_response(payload, user, db, ProviderTurn())
+
+
+async def _agent_response(payload, user, db, providers: ProviderTurn) -> GenieAgentResponse:
+    answer = await _run_agent(payload, user, db, providers.emit, providers)
     answer.tool_calls = providers.calls
     answer.estimated_tokens = providers.tokens
     return answer
@@ -293,16 +313,56 @@ async def _run_agent(payload: GenieAgentRequest, user, db: AsyncSession, emit, p
     direct = direct_action(payload.prompt)
     pending_choice = "pending_quantity" in payload.state and bool(payload.recommendations)
     plan = SearchPlan.restore(payload.state)
+    if payload.card_search and payload.recommendations:
+        card = SearchPlan.restore({"search": payload.card_search})
+        card.apply_restrictions(plan)
+        limits = [limit for limit in (card.intent.max_eta, plan.intent.max_eta) if limit is not None]
+        card.intent.max_eta = min(limits, default=None)
+        plan = card
+    normalized = normalize_request(payload.prompt)
+    if question := _clarification(payload.prompt):
+        return GenieAgentResponse(
+            reply=question, action="clarify", trace=["Waiting for a food preference"],
+            state={k: v for k, v in payload.state.items() if k in {"search", "max_total", "tracked_order_id"}},
+        )
+    # Dietary constraints are actionable even if the model classifies them as small talk.
+    blocked = exclusions(normalized)
+    if blocked and not is_how_to(payload.prompt) and (not direct or direct.action == "add_to_cart"):
+        direct = GenieAction(action="search")
+    if not direct and plan.intent.query and re.fullmatch(
+        r"(?:(?:what about|how about|in|from|near|instead|only) )*"
+        r"(?:bengaluru|bangalore|mumbai|delhi|hyderabad|chennai|pune)(?: instead)?", normalized,
+    ):
+        direct = GenieAction(action="search")
     local_reply = _conversation_reply(payload.prompt)
     if local_reply and not direct:
         direct = GenieAction(action="conversation", message=local_reply)
+    # A numbered reply resolves an edit against the original dish IDs, even
+    # if the live cart has been reordered since the clarification.
+    pending_lines = payload.state.get("edit_lines", "").split(",")
+    choice = re.fullmatch(r"(?:#|option )?([1-9]\d?)", normalized)
+    if choice and payload.state.get("edit_lines"):
+        index = int(choice[1]) - 1
+        if index >= len(pending_lines):
+            return GenieAgentResponse(reply="Which listed cart item number do you mean?",
+                                      action="clarify", state=payload.state)
+        target = pending_lines[index]
+        quantity = payload.state.get("edit_quantity", "")
+        if re.fullmatch(r"[1-9]|1[0-9]|20", quantity):
+            direct = GenieAction(action="change_quantity", dish_name="it", quantity=int(quantity))
+        elif payload.state.get("edit_swap"):
+            direct = GenieAction(action="swap_dish", dish_name="it", replacement=payload.state["edit_swap"])
+        elif payload.state.get("edit_remove") == "true":
+            direct = GenieAction(action="remove_from_cart", dish_name="it")
+        if direct:
+            payload = payload.model_copy(update={"state": {**payload.state, "last_dish": target}})
     if not direct and not payload.recommendations and re.match(r"^(?:please )?(?:order|get me|find|show me)\b", payload.prompt.lower()) and not re.search(
         r"\b(?:history|usual|again|previous|last|track|cancel|status|orders|cart|checkout|bill|repeat|before)\b", payload.prompt.lower()
     ):
         direct = GenieAction(action="search")
     if payload.recommendations and re.fullmatch(r"(?i)(?:please )?(?:add|order|choose|pick|take) (?:option |#)\d+(?: please)?", payload.prompt.strip()):
         direct = GenieAction(action="add_to_cart")
-    if pending_choice and re.fullmatch(r"#?\d+", payload.prompt.strip()):
+    if pending_choice and not direct and re.fullmatch(r"#?\d+", payload.prompt.strip()):
         direct = GenieAction(action="add_to_cart")
     command = payload.prompt.lower().strip(" .!?")
     replace_pending = bool(payload.state.get("pending_dish") and re.fullmatch(
@@ -319,7 +379,7 @@ async def _run_agent(payload: GenieAgentRequest, user, db: AsyncSession, emit, p
         providers=providers,
         awaiting_choice=pending_choice,
     )
-    if payload.recommendations and exclusions(normalize_request(payload.prompt)) and action.action in {"add_to_cart", "search"}:
+    if payload.recommendations and blocked and action.action in {"add_to_cart", "search"}:
         action = GenieAction(action="search")
     elif payload.recommendations and not (direct and direct.action in {"conversation", "confirm_order"}):
         # "Order it" after an add reviews the existing cart, without adding it twice.
@@ -328,7 +388,14 @@ async def _run_agent(payload: GenieAgentRequest, user, db: AsyncSession, emit, p
             action = selection_action(payload.prompt, action, pending_choice, payload.recommendations)
     # A new request ends pending approvals. A model classification alone cannot authorize a purchase.
     state = {k: v for k, v in payload.state.items() if k in {"last_dish", "tracked_order_id", "search"}}
-    max_total = stated_limit(normalize_request(payload.prompt), payload.state.get("max_total", ""))
+    max_total = stated_limit(normalized, payload.state.get("max_total", ""))
+    # Older cards can be selected after the user adds another restriction.
+    all_blocked = set(plan.excluded) | blocked
+    for turn in payload.context:
+        all_blocked.update(exclusions(normalize_request(turn)))
+    plan.excluded = sorted(all_blocked)
+    if plan.excluded:
+        state["search"] = plan.model_dump_json(exclude_none=True)
     if max_total is not None:
         state["max_total"] = str(max_total)
     if direct and direct.action == "confirm_order":
@@ -386,8 +453,17 @@ async def _run_agent(payload: GenieAgentRequest, user, db: AsyncSession, emit, p
     cart_updated = False
     preview_restaurant = None
     added = ""
+
+    def clarify_line(lines, verb, **edit):
+        if not lines:
+            return GenieAgentResponse(reply=f"Which dish in your cart should I {verb}?", action="clarify", trace=trace, state=state)
+        labels = ", ".join(f"#{i} {line.dish_name}" for i, line in enumerate(lines, 1))
+        return GenieAgentResponse(
+            reply=f"Which item should I {verb} — {labels}?", action="clarify", trace=trace,
+            state={**state, "edit_lines": ",".join(line.dish_id for line in lines), **edit},
+        )
+
     if action.action == "add_to_cart":
-        plan.excluded = sorted(set(plan.excluded) | exclusions(normalize_request(payload.prompt)))
         cards = await _current_cards(db, payload.recommendations, plan)
         if replace_cart and payload.state.get("pending_dish") and (replace_pending or re.search(r"\b(?:new one|it|that one)\b", command)):
             position = next((i for i, card in enumerate(cards, 1) if card.id == payload.state["pending_dish"]), None)
@@ -452,7 +528,7 @@ async def _run_agent(payload: GenieAgentRequest, user, db: AsyncSession, emit, p
             state.pop("search", None)
             return GenieAgentResponse(reply="Your cart is already empty.", action=action.action, trace=trace, state=state)
         if action.action == "remove_from_cart" and len(items) != 1:
-            return GenieAgentResponse(reply="Which dish should I remove from your cart?", action="clarify", trace=trace, state=state)
+            return clarify_line(items, "remove", edit_remove="true")
         for item in items:
             await providers.call("remove_from_cart", remove_cart_item, db, user.id, item.dish_id, commit=False)
         await db.commit()
@@ -471,9 +547,11 @@ async def _run_agent(payload: GenieAgentRequest, user, db: AsyncSession, emit, p
         if not cart.items and payload.recommendations and action.quantity:
             return GenieAgentResponse(reply=f"Which option should I add {action.quantity} of?", action="clarify",
                                       trace=trace, state={**state, "pending_quantity": str(action.quantity)})
-        if len(lines) != 1 or action.quantity is None:
-            question = "Which dish should I change?" if len(lines) != 1 else "How many portions would you like, from 1 to 20?"
-            return GenieAgentResponse(reply=question, action="clarify", trace=trace, state=state)
+        if len(lines) != 1 and action.quantity:
+            return clarify_line(lines, "change", edit_quantity=str(action.quantity))
+        if action.quantity is None:
+            return GenieAgentResponse(reply="How many portions would you like, from 1 to 20?",
+                                      action="clarify", trace=trace, state=state)
         await providers.call("change_quantity", update_cart_item, db, user.id, lines[0].dish_id,
                              UpdateCartItemRequest(quantity=action.quantity, max_total=max_total), commit=False)
         state["last_dish"] = lines[0].dish_id
@@ -486,16 +564,16 @@ async def _run_agent(payload: GenieAgentRequest, user, db: AsyncSession, emit, p
         cart = await providers.call("view_cart", view_user_cart, db, user.id)
         lines = cart_lines(cart, action.dish_name, state.get("last_dish"))
         if len(lines) != 1 or not cart.restaurant_id:
-            return GenieAgentResponse(reply="Which cart dish should I replace?", action="clarify", trace=trace, state=state)
+            return clarify_line(lines, "replace", edit_swap=action.replacement)
         line = lines[0]
         menu = await providers.call("get_menu", get_menu_tool, db, cart.restaurant_id)
         dishes = menu.get("dishes", [])
         original = next((d for d in dishes if d["id"] == line.dish_id), None)
-        milder = re.search(r"\b(?:less spicy|mild(?:er)?|kam teekha)\b", payload.prompt.lower())
-        target = re.sub(r"\b(?:something|less spicy|mild(?:er)?|a|the|please)\b", "", action.replacement.lower()).strip()
+        milder = re.search(r"\b(?:less spicy|mild(?:er)?|kam teekha)\b", (payload.prompt + " " + action.replacement).lower())
+        target = re.sub(r"\b(?:something|less spicy|mild(?:er)?|kam teekha|a|the|please)\b", "",
+                        without_exclusions(action.replacement.lower())).strip()
         if not target and not milder:
             return GenieAgentResponse(reply=f"What should replace {line.dish_name}?", action="clarify", trace=trace, state=state)
-        plan.excluded = sorted(set(plan.excluded) | exclusions(normalize_request(payload.prompt)))
         limits = [n for n in (cart.max_total, max_total) if n is not None]
         candidates = [
             d for d in dishes if d["id"] != line.dish_id and eligible_dish(d, profile, plan)
@@ -524,7 +602,11 @@ async def _run_agent(payload: GenieAgentRequest, user, db: AsyncSession, emit, p
                 reply=added + "Please save your delivery city and address in Profile before checkout.",
                 action="preview_order", trace=trace, state=state, cart_updated=cart_updated,
             )
-        preview = await providers.call("preview_order", preview_user_order, db, user.id, max_total=max_total)
+        preview = await providers.call(
+            "preview_order", preview_user_order, db, user.id, max_total=max_total,
+            excluded=plan.excluded, diet=plan.intent.diet, max_eta=plan.intent.max_eta,
+            latitude=payload.latitude, longitude=payload.longitude,
+        )
         if not preview_restaurant:
             restaurant = await db.get(Restaurant, preview.restaurant_id)
             preview_restaurant = restaurant.name if restaurant else None
@@ -532,12 +614,17 @@ async def _run_agent(payload: GenieAgentRequest, user, db: AsyncSession, emit, p
         if preview.max_total is not None:
             next_state["max_total"] = str(preview.max_total)
         summary = ", ".join(f"{item.quantity} × {item.dish_name} ₹{item.line_total}" for item in preview.items)
+        timing = ""
+        if preview.eta_minutes is not None:
+            label = {"city_center": "City-centre delivery estimate", "prep_only": "Preparation only"}.get(
+                preview.eta_basis, "Estimated delivery")
+            timing = f"{label} {preview.eta_minutes} minutes. "
         instruction = (
             "This total is above ₹2,000. Reply yes or haan to continue, then confirm again to place it."
             if preview.requires_second_confirmation else "Reply yes or haan to place the order."
         )
         return GenieAgentResponse(
-            reply=f"{added}{summary}. Tax ₹{preview.tax_amount}, delivery ₹{preview.delivery_fee}, total ₹{preview.total_amount}. {instruction}",
+            reply=f"{added}{summary}. Tax ₹{preview.tax_amount}, delivery ₹{preview.delivery_fee}, total ₹{preview.total_amount}. {timing}{instruction}",
             preview=preview, preview_restaurant=preview_restaurant, cart_updated=cart_updated,
             action="preview_order", trace=trace + ["Preparing the cart preview"], state=next_state,
         )
@@ -634,7 +721,7 @@ async def genie_agent_stream(
     user=Depends(get_current_app_user),
     db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
-    """Stream safe progress events followed by the complete agent response.
+    """Stream tool milestones and reply deltas, then one authoritative response.
 
     The trace contains user-facing tool/action milestones only. Provider reasoning
     and credentials are never sent to the browser.
@@ -642,12 +729,27 @@ async def genie_agent_stream(
     async def events() -> AsyncIterator[str]:
         yield _sse("trace", {"message": "Understanding your request"})
         yield _sse("trace", {"message": "Selecting a Twiggy action"})
-        queue = asyncio.Queue()
-        task = asyncio.create_task(genie_agent(payload, user, db, queue.put_nowait))
+        queue: asyncio.Queue[str | None] = asyncio.Queue()
+        draft = ""
+
+        def trace(message: str) -> None:
+            queue.put_nowait(_sse("trace", {"message": message}))
+
+        def reply(text: str) -> None:
+            nonlocal draft
+            if not text.startswith(draft):
+                # Discard partial output from a failed provider before retrying.
+                queue.put_nowait(_sse("reset", {}))
+                draft = ""
+            if len(text) > len(draft):
+                queue.put_nowait(_sse("delta", {"text": text[len(draft):]}))
+                draft = text
+
+        task = asyncio.create_task(_agent_response(payload, user, db, ProviderTurn(trace, reply)))
         task.add_done_callback(lambda _: queue.put_nowait(None))
         try:
-            while (message := await queue.get()) is not None:
-                yield _sse("trace", {"message": message})
+            while (event := await queue.get()) is not None:
+                yield event
             response = await task
         except HTTPException as exc:
             detail = exc.detail.get("message") if isinstance(exc.detail, dict) else exc.detail
@@ -663,12 +765,13 @@ async def genie_agent_stream(
                 await task
         for step in response.trace[2:]:
             yield _sse("trace", {"message": step})
-        yield _sse("complete", response.model_dump(mode="json"))
+        for event in _finish_stream(response, draft):
+            yield event
 
     return StreamingResponse(
         events(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
     )
 
 

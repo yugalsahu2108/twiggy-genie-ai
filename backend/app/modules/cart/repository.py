@@ -62,6 +62,7 @@ async def get_user_profile(
 ) -> Profile | None:
     result = await db.execute(
         select(Profile).where(Profile.user_id == user_id)
+        .execution_options(populate_existing=True).with_for_update(read=True)
     )
 
     return result.scalar_one_or_none()

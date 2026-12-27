@@ -10,6 +10,7 @@ from typing import Any, Literal
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
+from pydantic_core import from_json
 
 from app.core.config import settings
 from app.modules.genie.schemas import GenieRecommendationInput
@@ -180,10 +181,11 @@ def _retry_seconds(header: str, default: int) -> int:
 class ProviderTurn:
     """Share rate limits across action selection and search for one message."""
 
-    def __init__(self, emit=None):
+    def __init__(self, emit=None, emit_reply=None):
         self.blocked: set[tuple[str, str]] = set()
         self.local_search = False
         self.emit = emit
+        self.emit_reply = emit_reply
         self.calls: list[str] = []
         self.tokens = 0
 
@@ -237,6 +239,62 @@ class ProviderTurn:
         provider = (name, model)
         if provider in _cooldowns and _cooldowns[provider][0] <= time.monotonic():
             del _cooldowns[provider]
+
+
+async def _stream_tool(client, url, headers, body, *, emit_reply=None, emit_search=None) -> dict:
+    """Assemble one tool call. Only conversational message text can be shown early."""
+    function = {"name": "", "arguments": ""}
+    content = ""
+    usage = None
+    finished = False
+    async with client.stream("POST", url, headers=headers, json={**body, "stream": True}) as response:
+        response.raise_for_status()
+        if "application/json" in response.headers.get("content-type", ""):
+            # Some compatible endpoints return a regular completion even with stream=true.
+            await response.aread()
+            return response.json()
+        async for line in response.aiter_lines():
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                finished = True
+                break
+            if not data:
+                continue
+            chunk = json.loads(data)
+            if chunk.get("error"):
+                raise ValueError("Provider stream failed")
+            usage = chunk.get("usage") or usage
+            for choice in chunk.get("choices", []):
+                if choice.get("index", 0) != 0 or choice.get("finish_reason") in {"length", "content_filter", "error"}:
+                    raise ValueError("Unexpected or incomplete provider response")
+                if choice.get("finish_reason") in {"stop", "tool_calls", "function_call"}:
+                    finished = True
+                delta = choice.get("delta") or {}
+                content += delta.get("content") or ""
+                for call in delta.get("tool_calls") or []:
+                    if call.get("index", 0) != 0:
+                        raise ValueError("Unexpected extra tool call")
+                    part = call.get("function") or {}
+                    function["name"] += part.get("name") or ""
+                    function["arguments"] += part.get("arguments") or ""
+                    if emit_search and function["name"] == "search_restaurants":
+                        emit_search(len(function["arguments"]))
+                    if emit_reply and function["name"] == "genie_action":
+                        # Chunks may split an escaped quote, a Unicode escape, or a field name.
+                        try:
+                            fields = from_json(function["arguments"], allow_partial="trailing-strings")
+                        except ValueError:
+                            continue
+                        if isinstance(fields, dict) and fields.get("action") == "conversation":
+                            text = fields.get("message")
+                            if isinstance(text, str) and len(text) <= 900:
+                                emit_reply(text.strip())
+    if not finished:
+        raise ValueError("Provider disconnected before completing the tool call")
+    message = {"tool_calls": [{"function": function}], "content": content}
+    return {"usage": usage, "choices": [{"message": message}]}
 
 
 def _read_action(data: dict) -> GenieAction:
@@ -350,21 +408,30 @@ async def interpret_action(
             messages.append({"role": "assistant", "content": replies[index]})
     messages.append({"role": "user", "content": prompt})
     providers = providers or ProviderTurn()
-    async with httpx.AsyncClient(timeout=7) as client:
+    timeout_seconds = settings.GENIE_ACTION_TIMEOUT_SECONDS
+    async with httpx.AsyncClient(timeout=timeout_seconds) as client:
         for name, key, model, url in providers.available():
             try:
-                async with asyncio.timeout(7):
-                    response = await client.post(
-                        url, headers={"Authorization": f"Bearer {key}"},
-                        json={"model": model, "messages": messages, "tools": [ACTION_TOOL], "tool_choice": "required"},
-                    )
-                    response.raise_for_status()
-                    data = response.json()
+                async with asyncio.timeout(timeout_seconds):
+                    body = {"model": model, "messages": messages, "tools": [ACTION_TOOL], "tool_choice": "required"}
+                    headers = {"Authorization": f"Bearer {key}"}
+                    if providers.emit_reply:
+                        # A reference to a recommendation can override the model's action locally.
+                        data = await _stream_tool(
+                            client, url, headers, body,
+                            emit_reply=providers.emit_reply if not recommendations or explain else None,
+                        )
+                    else:
+                        response = await client.post(url, headers=headers, json=body)
+                        response.raise_for_status()
+                        data = response.json()
                     providers.record_tokens(data, messages, ACTION_TOOL)
                     action = _read_action(data)
                     if explain and action.action != "conversation":
                         raise ValueError("How-to requests cannot execute actions")
             except (httpx.HTTPError, TimeoutError, ValueError, TypeError, KeyError, IndexError) as exc:
+                if providers.emit_reply:
+                    providers.emit_reply("")
                 providers.failed("action", name, model, exc)
                 continue
             providers.succeeded(name, model)
@@ -397,12 +464,12 @@ def _fallback_intent(prompt: str) -> GenieIntent:
         filters["max_price"] = int(budget.group(1))
     if eta and 0 < int(eta.group(1)) <= 2147483647:
         filters["max_eta"] = int(eta.group(1))
-    if re.search(r"\bnon[ -]?veg(?:etarian)?\b", text):
-        filters["diet"] = "nonveg"
-    elif any(word in text for word in ("vegetarian", "veg", "vegan")):
-        filters["diet"] = "veg"
-    elif "jain" in text:
+    if re.search(r"\bjain\b", text):
         filters["diet"] = "jain"
+    elif re.search(r"\bnon[ -]?veg(?:etarian)?\b", text):
+        filters["diet"] = "nonveg"
+    elif re.search(r"\b(?:vegetarian|veg|vegan)\b", text):
+        filters["diet"] = "veg"
     elif "egg" in text:
         filters["diet"] = "eggetarian"
     elif any(word in text for word in ("chicken", "mutton", "non veg", "non-veg")):
@@ -420,7 +487,7 @@ def _fallback_intent(prompt: str) -> GenieIntent:
             filters["city"] = "Bengaluru" if city in {"bangalore", "karnataka"} else city.title()
             break
     query = re.sub(r"(?:under|below|less than|within)\s*₹?\s*\d+", "", text)
-    query = re.sub(r"\b(?:desserts?|from|could|can|you|want|bring|send|give|delivered|deliver|suggest|recommend|mild|less|not|options?|more)\b", " ", query)
+    query = re.sub(r"\b(?:what about|how about|desserts?|from|could|can|you|want|bring|send|give|delivered|deliver|suggest|recommend|mild|less|not|options?|more)\b", " ", query)
     query = re.sub(r"[^a-z0-9 -]", " ", query)
     query = re.sub(r"\b(order|get|am|like|would|some|instead|only|rs|rupees)\b", "", query)
     query = re.sub(r"\b(vegetarian|vegan|veg|jain|eggetarian|non[ -]?veg(?:etarian)?)\b", "", query)
@@ -492,10 +559,11 @@ async def interpret_prompt(
         {"role": "user", "content": effective_prompt},
     ]
     providers = providers or ProviderTurn()
-    async with httpx.AsyncClient(timeout=5) as client:
+    timeout_seconds = settings.GENIE_SEARCH_TIMEOUT_SECONDS
+    async with httpx.AsyncClient(timeout=timeout_seconds) as client:
         for name, key, model, url in providers.available():
             try:
-                async with asyncio.timeout(5):
+                async with asyncio.timeout(timeout_seconds):
                     body = {"model": model, "messages": messages, "tools": [SEARCH_TOOL], "tool_choice": "required"}
                     headers = {"Authorization": f"Bearer {key}"}
                     if emit is None:
@@ -505,28 +573,10 @@ async def interpret_prompt(
                         providers.record_tokens(data, messages, SEARCH_TOOL)
                         intent = _read_search_call(data)
                     else:
-                        function = {"name": "", "arguments": ""}
-                        usage = None
-                        async with client.stream("POST", url, headers=headers, json={**body, "stream": True}) as response:
-                            response.raise_for_status()
-                            async for line in response.aiter_lines():
-                                if not line.startswith("data:"):
-                                    continue
-                                data = line[5:].strip()
-                                if data == "[DONE]":
-                                    break
-                                chunk = json.loads(data)
-                                usage = chunk.get("usage") or usage
-                                for choice in chunk.get("choices", []):
-                                    for call in choice.get("delta", {}).get("tool_calls", []):
-                                        if call.get("index", 0) != 0:
-                                            raise ValueError("Unexpected extra search")
-                                        delta = call.get("function", {})
-                                        function["name"] += delta.get("name") or ""
-                                        function["arguments"] += delta.get("arguments") or ""
-                                        if function["name"] == "search_restaurants":
-                                            emit(f"{name} · receiving search parameters ({len(function['arguments'])} characters)")
-                        data = {"usage": usage, "choices": [{"message": {"tool_calls": [{"function": function}]}}]}
+                        data = await _stream_tool(
+                            client, url, headers, body,
+                            emit_search=lambda size: emit(f"{name} · receiving search parameters ({size} characters)"),
+                        )
                         providers.record_tokens(data, messages, SEARCH_TOOL)
                         intent = _read_search_call(data)
             except (httpx.HTTPError, TimeoutError, ValueError, TypeError, KeyError, IndexError) as exc:

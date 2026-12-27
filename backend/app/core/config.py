@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import HttpUrl,SecretStr
+from pydantic import Field, HttpUrl, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -12,6 +12,7 @@ class Setting(BaseSettings):
     APP_NAME: str
     APP_ENV: str
     DEBUG: bool = False
+    ORDER_SIMULATOR_STEP_SECONDS: int = Field(default=30, ge=0)
 
     # Database configuration
     DB_HOST: str
@@ -31,6 +32,12 @@ class Setting(BaseSettings):
     GROQ_MODEL: str = "openai/gpt-oss-120b"
     OPENROUTER_API_KEY: SecretStr | None = None
     OPENROUTER_MODEL: str = "openrouter/free"
+
+    # Free OpenRouter models can take longer to return tool calls than paid
+    # providers. Keep these configurable so a slow provider does not trigger
+    # Genie’s local fallback prematurely.
+    GENIE_ACTION_TIMEOUT_SECONDS: float = 20.0
+    GENIE_SEARCH_TIMEOUT_SECONDS: float = 15.0
 
     # Accept legacy .env fields without routing Genie requests to OpenAI.
     OPENAI_API_KEY: SecretStr | None = None

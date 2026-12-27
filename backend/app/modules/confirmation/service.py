@@ -14,6 +14,8 @@ from app.modules.confirmation.schemas import (
     SecondConfirmationResponse,
 )
 from app.utils.pricing import calculate_order_totals
+from app.utils.eta import delivery_point, estimate_eta_minutes
+from app.modules.restaurants.models import Restaurant
 
 
 async def preview_user_order(
@@ -21,6 +23,11 @@ async def preview_user_order(
     user_id: UUID,
     *,
     max_total: int | None = None,
+    excluded: list[str] | None = None,
+    diet: str | None = None,
+    max_eta: int | None = None,
+    latitude: float | None = None,
+    longitude: float | None = None,
 ) -> OrderPreviewResponse:
     cart = await get_cart(db, user_id, lock=True)
 
@@ -39,14 +46,27 @@ async def preview_user_order(
     profile = await get_user_profile(db, user_id)
     if profile is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User profile not found.")
-    violations = cart_guardrail_violations(cart.items, profile)
+    violations = cart_guardrail_violations(cart.items, profile, excluded=excluded, diet=diet)
     if violations:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail={"message": "Cart no longer satisfies your saved preferences.", "violations": violations},
+            detail={"message": f"{violations[0]}. Please update your cart.", "violations": violations},
         )
 
     check_cart_budget(cart, max_total)
+    restaurant = await db.get(Restaurant, cart.restaurant_id, populate_existing=True)
+    if not restaurant or not restaurant.is_open:
+        raise HTTPException(409, "Restaurant is closed and cannot accept orders.")
+    if (latitude is None) != (longitude is None):
+        raise HTTPException(400, "Provide latitude and longitude together.")
+    use_profile_location = latitude is None
+    if use_profile_location:
+        latitude, longitude = profile.latitude, profile.longitude
+    lat, lng, basis = delivery_point(profile.city, latitude, longitude)
+    prep = max(item.dish.prep_minutes for item in cart.items)
+    eta = estimate_eta_minutes(prep, restaurant.lat, restaurant.lng, lat, lng)
+    if max_eta is not None and (basis == "prep_only" or eta > max_eta):
+        raise HTTPException(409, f"I can’t confirm delivery within {max_eta} minutes for this cart. Please review your location or time limit.")
     items = []
     subtotal = 0
 
@@ -66,6 +86,13 @@ async def preview_user_order(
 
     totals = calculate_order_totals(subtotal)
     snapshot = {
+        "excluded": excluded or [],
+        "diet": diet,
+        "max_eta": max_eta,
+        "travel_minutes": eta - prep,
+        "use_profile_location": use_profile_location,
+        "delivery_city": profile.city,
+        "delivery_address": profile.address,
         "max_total": cart.max_total,
         "restaurant_id": cart.restaurant_id,
         "items": [
@@ -90,6 +117,8 @@ async def preview_user_order(
     await db.commit()
 
     return OrderPreviewResponse(
+        eta_minutes=eta,
+        eta_basis=basis,
         max_total=cart.max_total,
         exceeds_default_budget=totals.total > profile.budget,
         confirmation_id=confirmation.id,

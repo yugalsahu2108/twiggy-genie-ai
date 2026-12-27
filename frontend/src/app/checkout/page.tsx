@@ -10,6 +10,7 @@ type Profile = {
   diet: string; allergens: string[]; budget: number;
 };
 type Preview = {
+  eta_minutes?: number; eta_basis?: string;
   confirmation_id: string; restaurant_id: string;
   items: { dish_name: string; quantity: number; unit_price: number; line_total: number }[];
   subtotal: number; tax_amount: number; delivery_fee: number;
@@ -55,19 +56,31 @@ export default function CheckoutPage() {
     }).finally(() => setLoading(false));
   }, []);
 
+  const addressChanged = city.trim() !== profile?.city || address.trim() !== (profile?.address ?? "");
+
+  async function reviewAddress() {
+    if (!profile || !address.trim() || !city.trim()) return;
+    setConfirming(true); setError(""); setConfirmed(false); setSecondConfirmationId("");
+    try {
+      const headers = { Authorization: "Bearer " + sessionStorage.getItem("twiggy_access_token"), "Content-Type": "application/json" };
+      const saved = await readResponse(await fetch(api + "/api/profile", {
+        method: "PATCH", headers, body: JSON.stringify({ city: city.trim(), address: address.trim() }),
+      }));
+      const updated = await readResponse(await fetch(api + "/api/orders/preview", { method: "POST", headers }));
+      setProfile(saved); setPreview(updated);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Unable to update delivery details.");
+    } finally { setConfirming(false); }
+  }
+
   async function placeOrder() {
-    if (!profile || !preview || !city.trim() || !address.trim() || !confirmed ||
+    if (!profile || !preview || addressChanged || !city.trim() || !address.trim() || !confirmed ||
       (preview.requires_second_confirmation && !secondConfirmationId)) return;
     const token = sessionStorage.getItem("twiggy_access_token");
     if (!token) { window.location.replace("/login"); return; }
     setPlacing(true); setError("");
     try {
       const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
-      await readResponse(await fetch(`${api}/api/profile`, {
-        method: "PATCH", headers,
-        body: JSON.stringify({ full_name: profile.full_name, city: city.trim(), address: address.trim(),
-          diet: profile.diet, allergens: profile.allergens, budget: profile.budget }),
-      }));
       const result = await readResponse(await fetch(`${api}/api/orders`, {
         method: "POST", headers,
         body: JSON.stringify({
@@ -120,7 +133,8 @@ export default function CheckoutPage() {
           <div className="checkout-card-heading"><span className="step">1</span><div><h2>Delivery address</h2><p>We’ll deliver to this address.</p></div></div>
           <label>City<input value={city} onChange={event => { setCity(event.target.value); setConfirmed(false); }} placeholder="Mumbai" /></label>
           <label>Address<textarea value={address} onChange={event => { setAddress(event.target.value); setConfirmed(false); }} placeholder="Flat, building, street and landmark" rows={4} /></label>
-          <label className="address-confirm"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} disabled={!city.trim() || !address.trim()} /><span>I confirm this delivery address is correct</span></label>
+          {addressChanged && <button className="text-button" disabled={confirming || !city.trim() || !address.trim()} onClick={reviewAddress}>Save address and refresh preview</button>}
+          <label className="address-confirm"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} disabled={addressChanged || !city.trim() || !address.trim()} /><span>I confirm this delivery address is correct</span></label>
         </section>
         <aside className="checkout-card order-summary">
           <div className="checkout-card-heading"><span className="step">2</span><div><h2>Order summary</h2><p>{preview.items.length} dish{preview.items.length === 1 ? "" : "es"}</p></div></div>
@@ -129,11 +143,12 @@ export default function CheckoutPage() {
           <div className="summary-line"><span>Taxes (5%)</span><strong>₹{preview.tax_amount}</strong></div>
           <div className="summary-line"><span>Delivery fee</span><strong>{preview.delivery_fee ? `₹${preview.delivery_fee}` : "Free"}</strong></div>
           <div className="summary-total"><strong>Total</strong><strong>₹{preview.total_amount}</strong></div>
+          {!addressChanged && preview.eta_minutes != null && <small>{preview.eta_minutes} min · {preview.eta_basis === "city_center" ? "city-centre delivery estimate" : preview.eta_basis === "prep_only" ? "preparation only" : "estimated delivery"}</small>}
           {preview.max_total != null && <small>Order limit including fees · ₹{preview.max_total}</small>}
           {preview.exceeds_default_budget && <p role="status">This total exceeds your saved budget.</p>}
           {preview.requires_second_confirmation && <>
             <p className="summary-note">Orders above ₹2,000 need one extra confirmation before placing.</p>
-            <button className="text-button checkout-confirm" disabled={confirming || !!secondConfirmationId} onClick={confirmHighValueOrder}>
+            <button className="text-button checkout-confirm" disabled={addressChanged || confirming || !!secondConfirmationId} onClick={confirmHighValueOrder}>
               {secondConfirmationId ? "High-value order confirmed" : confirming ? "Confirming…" : "Confirm high-value order"}
             </button>
           </>}

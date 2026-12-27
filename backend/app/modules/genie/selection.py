@@ -111,9 +111,13 @@ def selection_action(
         dish = restaurant = ""
         if pending and not count and (positions or ratings):
             quantity = None
-    elif action.provider == "local" and reference:
-        # The emergency parser historically treated "it" as "first".
+    elif reference:
+        # Pronouns and names do not authorize a provider to break a tie.
         selection = None
+        position = None
+        action = action.model_copy(update={"rating": None})
+        if not named:
+            dish = restaurant = ""
     return action.model_copy(update={
         "action": "add_to_cart", "position": position,
         "rating": next(iter(ratings), None if positions or rank else action.rating),

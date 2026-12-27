@@ -11,9 +11,12 @@ async def get_order_for_user(
     db: AsyncSession,
     order_id: UUID,
     user_id: UUID,
+    *,
+    lock: bool = False,
 ) -> Order | None:
-    result = await db.execute(
+    statement = (
         select(Order)
+        .execution_options(populate_existing=True)
         .options(selectinload(Order.events), selectinload(Order.items))
         .where(
             Order.id == order_id,
@@ -21,6 +24,7 @@ async def get_order_for_user(
         )
     )
 
+    result = await db.execute(statement.with_for_update() if lock else statement)
     return result.scalar_one_or_none()
 
 

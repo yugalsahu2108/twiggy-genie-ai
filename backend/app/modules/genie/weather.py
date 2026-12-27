@@ -7,16 +7,7 @@ from dataclasses import dataclass
 import httpx
 
 
-CITY_COORDINATES: dict[str, tuple[float, float]] = {
-    "bengaluru": (12.9716, 77.5946),
-    "bangalore": (12.9716, 77.5946),
-    "mumbai": (19.0760, 72.8777),
-    "delhi": (28.6139, 77.2090),
-    "new delhi": (28.6139, 77.2090),
-    "hyderabad": (17.3850, 78.4867),
-    "chennai": (13.0827, 80.2707),
-    "pune": (18.5204, 73.8567),
-}
+from app.utils.eta import CITY_COORDINATES
 
 _CACHE: dict[str, tuple[float, "WeatherSnapshot"]] = {}
 _CACHE_SECONDS = 600

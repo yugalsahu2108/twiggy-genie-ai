@@ -25,6 +25,7 @@ from app.modules.orders.schemas import CancelOrderRequest, OrderResponse, PlaceO
 from app.modules.orders.service import cancel_user_order, place_user_order, track_user_order
 from app.modules.restaurants.schemas import AssistantSearchResponse
 from app.modules.restaurants.service import search_restaurants as search_restaurants_service
+from app.modules.users.models import Profile
 
 
 MaxTotal = Annotated[int, Field(gt=0, le=2147483647, description="Explicit maximum payable INR including fees and tax.")]
@@ -189,13 +190,17 @@ async def search_restaurants(
     diet: str | None = None,
     max_price: int | None = None,
     min_rating: float | None = None,
-    max_eta: int | None = None,
-    latitude: float | None = None,
-    longitude: float | None = None,
+    max_eta: Annotated[int, Field(gt=0)] | None = None,
+    latitude: Annotated[float, Field(ge=-90, le=90)] | None = None,
+    longitude: Annotated[float, Field(ge=-180, le=180)] | None = None,
     q: str | None = None,
 ) -> AssistantSearchResponse:
-    """Search open restaurants. max_price is per dish. Pass explicit total budgets to add_to_cart and preview_order."""
+    """Search open restaurants. max_price is per dish. Repeat any ETA limit and delivery coordinates at preview."""
     async with tool_session() as db:
+        if latitude is None and longitude is None:
+            profile = await db.get(Profile, require_mcp_user_id())
+            if profile and (not city or city.strip().casefold() == profile.city.strip().casefold()):
+                latitude, longitude = profile.latitude, profile.longitude
         result = await search_restaurants_tool(
             db, q=q, city=city, cuisine=cuisine, diet=diet, max_price=max_price,
             min_rating=min_rating, max_eta=max_eta, latitude=latitude, longitude=longitude,
@@ -232,10 +237,18 @@ async def view_cart() -> CartResponse:
 
 
 @mcp_server.tool()
-async def preview_order(max_total: MaxTotal | None = None) -> OrderPreviewResponse:
-    """Show this five-minute preview to the user and wait for yes. Include any explicit total budget."""
+async def preview_order(
+    max_total: MaxTotal | None = None,
+    max_eta: Annotated[int, Field(gt=0)] | None = None,
+    latitude: Annotated[float, Field(ge=-90, le=90)] | None = None,
+    longitude: Annotated[float, Field(ge=-180, le=180)] | None = None,
+) -> OrderPreviewResponse:
+    """Include explicit total budget, ETA limit and any delivery pin. Show the five-minute preview and wait for yes."""
     async with tool_session() as db:
-        return await preview_user_order(db, require_mcp_user_id(), max_total=max_total)
+        return await preview_user_order(
+            db, require_mcp_user_id(), max_total=max_total, max_eta=max_eta,
+            latitude=latitude, longitude=longitude,
+        )
 
 
 @mcp_server.tool()

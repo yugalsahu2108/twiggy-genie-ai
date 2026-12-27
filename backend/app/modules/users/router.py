@@ -1,5 +1,4 @@
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import get_current_app_user
@@ -31,7 +30,12 @@ async def update_profile(
     profile = await db.get(Profile, user.id)
     if profile is None:
         raise HTTPException(status_code=404, detail="Profile not found.")
-    for field, value in payload.model_dump().items():
+    changes = payload.model_dump(exclude_unset=True)
+    if "latitude" not in changes and any(
+        field in changes and changes[field] != getattr(profile, field) for field in ("city", "address")
+    ):
+        profile.latitude = profile.longitude = None
+    for field, value in changes.items():
         setattr(profile, field, value)
     await db.commit()
     await db.refresh(profile)

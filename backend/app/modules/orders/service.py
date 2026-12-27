@@ -22,7 +22,7 @@ from app.modules.orders.schemas import (
 )
 from app.modules.restaurants.models import Restaurant
 from app.utils.pricing import calculate_order_totals
-from app.utils.eta import estimate_eta_minutes
+from app.utils.eta import delivery_point, estimate_eta_minutes
 
 
 async def place_user_order(
@@ -73,7 +73,7 @@ async def place_user_order(
         )
 
     restaurant_result = await db.execute(
-        select(Restaurant).where(
+        select(Restaurant).execution_options(populate_existing=True).with_for_update(read=True).where(
             Restaurant.id == cart.restaurant_id
         )
     )
@@ -99,7 +99,14 @@ async def place_user_order(
             detail="User profile not found.",
         )
 
-    violations = cart_guardrail_violations(cart.items, profile)
+    snapshot = confirmation.preview_snapshot
+    if "delivery_city" in snapshot and (
+        snapshot["delivery_city"] != profile.city or snapshot["delivery_address"] != profile.address
+    ):
+        raise HTTPException(409, "Delivery address changed. Please preview your cart again.")
+    violations = cart_guardrail_violations(
+        cart.items, profile, excluded=snapshot.get("excluded"), diet=snapshot.get("diet"),
+    )
     if violations:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -120,13 +127,16 @@ async def place_user_order(
         item.dish.prep_minutes
         for item in cart.items
     )
-    eta_minutes = estimate_eta_minutes(
-        prep_minutes=prep_minutes,
-        restaurant_latitude=restaurant.lat,
-        restaurant_longitude=restaurant.lng,
-        customer_latitude=profile.latitude,
-        customer_longitude=profile.longitude,
-    )
+    if "travel_minutes" in snapshot and not snapshot.get("use_profile_location"):
+        eta_minutes = prep_minutes + snapshot["travel_minutes"]
+    else:
+        # Recheck the saved pin, which can change independently of the address.
+        lat, lng, _ = delivery_point(profile.city, profile.latitude, profile.longitude)
+        eta_minutes = estimate_eta_minutes(prep_minutes, restaurant.lat, restaurant.lng, lat, lng)
+        if "travel_minutes" in snapshot and eta_minutes - prep_minutes != snapshot["travel_minutes"]:
+            raise HTTPException(409, "Delivery location changed. Please preview your cart again.")
+    if snapshot.get("max_eta") is not None and eta_minutes > snapshot["max_eta"]:
+        raise HTTPException(409, "Delivery time changed. Please preview your cart again.")
 
     ensure_unexpired(confirmation)
     order = Order(
@@ -238,6 +248,7 @@ async def cancel_user_order(
         db=db,
         order_id=order_id,
         user_id=user_id,
+        lock=True,
     )
 
     if order is None:

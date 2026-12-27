@@ -23,6 +23,8 @@ from app.modules.orders.schemas import (
 from app.modules.restaurants.models import Restaurant
 from app.utils.pricing import calculate_order_totals
 from app.utils.eta import delivery_point, estimate_eta_minutes
+from app.core.config import settings
+from app.simulator.order_simulator import advance_order_to_elapsed
 
 
 async def place_user_order(
@@ -206,6 +208,7 @@ async def track_user_order(
         db=db,
         order_id=order_id,
         user_id=user_id,
+        lock=True,
     )
 
     if order is None:
@@ -213,6 +216,14 @@ async def track_user_order(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Order not found.",
         )
+
+    # Vercel/serverless deployments cannot keep the simulator loop alive.
+    # Advance by elapsed time whenever the user checks the order instead.
+    order = await advance_order_to_elapsed(
+        db,
+        order,
+        settings.ORDER_SIMULATOR_STEP_SECONDS,
+    )
 
     return TrackOrderResponse(
         id=order.id,

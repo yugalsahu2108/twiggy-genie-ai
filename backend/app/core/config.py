@@ -12,6 +12,7 @@ class Setting(BaseSettings):
     APP_NAME: str
     APP_ENV: str
     DEBUG: bool = False
+    CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
     ORDER_SIMULATOR_STEP_SECONDS: int = Field(default=30, ge=0)
 
     # Database configuration

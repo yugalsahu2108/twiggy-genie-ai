@@ -1,5 +1,10 @@
 # Twiggy Genie - AccioJob AI Engineer Challenge
 
+Deployment instructions are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+MCP Inspector setup is in [docs/MCP_SETUP.md](docs/MCP_SETUP.md). The
+repository includes [render.yaml](render.yaml) and a production Docker image
+at [backend/Dockerfile](backend/Dockerfile).
+
 ## Evaluation account and MCP connection
 
 From the repository root, apply the migrations to the configured PostgreSQL

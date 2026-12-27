@@ -48,9 +48,21 @@ def wants_weather_suggestions(text: str) -> bool:
     return bool(weather_word and food_word)
 
 
-def normalize_request(text: str) -> str:
+# Only interpret a misheard introduction before a food request. A name
+# such as "Mia" elsewhere (for example after "from") stays untouched.
+_MISHEARD_INTRO = re.compile(
+    r"^(?:the|show|give|get|find|bring) (?:mia|meah|mee a)(?= (?:food|meal|something|some food)\b)"
+)
+
+
+def normalize_request(text: str, corrections: list[str] | None = None) -> str:
     """Keep dish names, numbers and constraints for the normal search parser."""
     text = text.lower().strip(" ?!.,")
+    if intro := _MISHEARD_INTRO.match(text):
+        if corrections is not None:
+            corrections.append(f"“{intro[0]}” as “show me”")
+        text = "show me" + text[intro.end():]
+    text = re.sub(r"\b(?:pea nuts?|penuts?|peenuts?)\b", "peanuts", text)
     text = re.sub(r"\bi['’]m\b", "i am", text)
     text = re.sub(r"₹?\s*(\d+)\s*(?:rs\.?|rupees|rupaye|rupay)?\s*(?:ke|se)\s*(?:andar|kam|neeche|niche|tak)\b", r" under \1", text)
     text = re.sub(r"(\d+)\s*(?:minute?s?|mins?)\s*(?:me|mein|mai)\b", r"in \1 minutes", text)
@@ -100,6 +112,8 @@ def direct_action(prompt: str) -> GenieAction | None:
     if wants_weather_suggestions(text):
         return GenieAction(action="search")
     if wants_suggestions(text):
+        return GenieAction(action="search")
+    if _MISHEARD_INTRO.match(text) or text == "show me food":
         return GenieAction(action="search")
     if re.match(r"^(?:why|what does)\b", text):
         return None

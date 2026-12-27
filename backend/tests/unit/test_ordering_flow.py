@@ -17,7 +17,7 @@ from app.modules.cart.service import add_item_to_cart, view_user_cart
 from app.modules.confirmation.models import OrderConfirmation
 from app.modules.confirmation.service import preview_user_order
 from app.modules.dishes.models import Dish
-from app.modules.genie.ai import GenieIntent
+from app.modules.genie.ai import GenieIntent, correct_food_spelling
 from app.modules.genie.router import genie_agent, genie_agent_stream
 from app.modules.genie.schemas import GenieAgentRequest, GenieRecommendationInput
 from app.modules.genie.search import SearchPlan, exclusions, plan_search, without_exclusions
@@ -188,8 +188,11 @@ class OrderingFlow(IsolatedAsyncioTestCase):
         self.assertIsNone(self.session.scalar(select(Order)))
 
     def test_catalogue_names_and_city_limits_are_distinct(self):
+        for name in self.session.scalars(select(Dish.name).distinct()):
+            self.assertEqual(correct_food_spelling(name), name.lower())
         for restaurant in self.session.scalars(select(Restaurant)):
             with self.subTest(restaurant=restaurant.name):
+                self.assertEqual(correct_food_spelling(restaurant.name), restaurant.name.lower())
                 text = f"order dosa from {restaurant.name} under 400 within 30 minutes"
                 plan = plan_search(text, GenieIntent(), {}, [])
                 self.assertEqual(plan.venue, restaurant.name)
@@ -200,6 +203,77 @@ class OrderingFlow(IsolatedAsyncioTestCase):
                     plan = plan_search(f"order dosa from {city} {limit}", GenieIntent(), {}, [])
                     self.assertEqual((plan.venue, plan.intent.query), ("", "dosa"))
                     self.assertEqual((plan.intent.city, plan.intent.max_price), (city.lower(), 300))
+
+    async def test_misheard_food_request_replaces_stale_search_and_keeps_limits(self):
+        previous = SearchPlan(intent=GenieIntent(query="mia", city="Delhi", diet="veg"), excluded=["soy"])
+        request = GenieAgentRequest(
+            prompt="The Mia food from Mumbai under 300",
+            context=["How are you?", "The Mia food from Mumbai under 300"],
+            replies=["I'm good", ""], state={"search": previous.model_dump_json()},
+        )
+        with patch("app.modules.genie.router.interpret_prompt", return_value=GenieIntent(query="mia")) as model:
+            response = await genie_agent_stream(request, self.user, self.db)
+            events = [block async for block in response.body_iterator]
+        self.assertTrue(events[-1].startswith("event: complete"), events[-1])
+        data = json.loads(events[-1].splitlines()[1].removeprefix("data: "))
+        self.assertEqual(model.await_args.args[0], "show me food from mumbai under 300")
+        self.assertIn("mia", data["reply"].lower())
+        self.assertEqual(data["action"], "search")
+        self.assertTrue(data["restaurants"], data["reply"])
+        plan = SearchPlan.restore(data["state"])
+        self.assertEqual((plan.intent.query, plan.intent.city, plan.intent.max_price), ("", "mumbai", 300))
+        self.assertEqual(plan.excluded, ["soy"])
+        for row in data["restaurants"]:
+            dish = self.session.get(Dish, row["featured_dish"]["id"])
+            self.assertEqual(row["city"], "Mumbai")
+            self.assertEqual(dish.veg_type, "veg")
+            self.assertFalse(set(dish.allergens) & {"soy", "peanut"})
+            self.assertLessEqual(row["featured_dish"]["estimated_total"], 300)
+        self.assertFalse(data["cart_updated"])
+        self.assertIsNone(self.session.scalar(select(Order)))
+
+    async def test_misspelled_and_spoken_search_offline(self):
+        for prompt in ("Show me masla dsoa in Mubmai under 300",
+                       "Show me ma sala do sa from Mum bye under three hundred rupees",
+                       "Show me masala dossa in Mumbay under 300"):
+            with self.subTest(prompt=prompt):
+                result = await self.ask(prompt)
+                self.assertTrue(result.restaurants, result.reply)
+                plan = SearchPlan.restore(result.state)
+                self.assertEqual((plan.intent.query, plan.intent.city), ("masala dosa", "mumbai"))
+                self.assertEqual(result.state["max_total"], "300")
+                self.assertIn("I read", result.reply)
+                self.assertFalse(result.cart_updated)
+                for row in result.restaurants:
+                    self.assertIn("Masala Dosa", row.featured_dish.name)
+                    self.assertLessEqual(row.featured_dish.estimated_total, 300)
+        preview = await self.ask("add option 1", result)
+        self.assertEqual(preview.preview.max_total, 300)
+        self.assertIsNone(self.session.scalar(select(Order)))
+
+    async def test_unknown_dish_does_not_silently_broaden_search(self):
+        result = await self.ask("find zorbax food in Mumbai under 300 within 60 minutes without pea nuts")
+        self.assertFalse(result.restaurants)
+        self.assertIn("zorbax", result.reply.lower())
+        self.assertIn("?", result.reply)
+        self.assertFalse(result.cart_updated)
+        retry = await self.ask("show me food", result)
+        self.assertTrue(retry.restaurants, retry.reply)
+        plan = SearchPlan.restore(retry.state)
+        self.assertEqual((plan.intent.max_price, plan.intent.max_eta), (300, 60))
+        self.assertIn("peanut", plan.excluded)
+        self.assertTrue(all(row.featured_dish.estimated_total <= 300 for row in retry.restaurants))
+        self.assertFalse((await self.ask("show me dosa in Mumbai under 10")).restaurants)
+
+    async def test_spoken_search_never_confirms_pending_checkout(self):
+        await self.add()
+        preview = await self.ask("preview my cart")
+        self.assertTrue(preview.state.get("confirmation_id"))
+        search = await self.ask("The Mia food from Mumbai under 300", preview)
+        self.assertTrue(search.restaurants, search.reply)
+        self.assertNotIn("confirmation_id", search.state)
+        self.assertIsNone(self.session.scalar(select(Order)))
+        self.assertEqual((await view_user_cart(self.db, self.user.id)).item_count, 1)
 
     async def test_from_city_budget_through_confirmation(self):
         prompt = "Order dosa from mumbai under 300"

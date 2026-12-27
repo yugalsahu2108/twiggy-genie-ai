@@ -74,16 +74,22 @@ def plan_search(prompt: str, parsed: GenieIntent, state: dict[str, str], context
     # original prompt for enforcing the user's budget and delivery deadline.
     names = without_search_limits(food_request)
     venue = _VENUE.search(names)
+    # "Show me food" starts a fresh list even if a previous transcript
+    # left an unrecognized dish in the conversation or model response.
     refinement = not local.query and not local.cuisine and not venue
+    fresh_list = refinement and re.match(
+        r"^(?:please )?(?:show|find|give|get|bring|suggest|recommend) (?:me )?(?:some )?(?:food|meal|something)\b",
+        prompt, re.I,
+    )
     inherited = last.intent if refinement else GenieIntent()
     query = parsed.query or local.query
     # A broad request describes properties rather than a dish called "spicy".
-    if refinement:
+    if fresh_list or (local.cuisine and not local.query):
+        query = ""
+    elif refinement:
         query = inherited.query or (parsed.query if context and "search" not in state else "")
     elif local.query and (not parsed.query or set(local.query.split()) <= set(parsed.query.split())):
         query = local.query
-    if local.cuisine and not local.query:
-        query = ""
     if venue:
         query = _fallback_intent(names[:venue.start()]).query
     limit = stated_limit(prompt, state.get("max_total", ""))
@@ -111,7 +117,7 @@ def plan_search(prompt: str, parsed: GenieIntent, state: dict[str, str], context
         ),
         quantity=requested_quantity(prompt) or (last.quantity if refinement else 1),
         spice=spice, excluded=sorted(excluded),
-        venue=venue[1] if venue else (last.venue if refinement else ""),
+        venue=venue[1] if venue else (last.venue if refinement and not fresh_list else ""),
     )
     plan.apply_restrictions(last)
     return plan

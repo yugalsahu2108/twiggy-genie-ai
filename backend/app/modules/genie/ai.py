@@ -25,9 +25,25 @@ _FOOD_WORDS = frozenset("""
     biryani dosa paratha chettinad chicken chilli paneer chocolate brownie chole
     bhature masala dabeli makhani custard hyderabadi sambar kadai khichdi
     mutton mysore tikka chikki prawn quinoa rasmalai schezwan noodles
-    manchurian thali bhaji gulab jamun millet vegetarian eggetarian
+    manchurian thali bhaji gulab jamun millet vegetarian eggetarian idli
 """.split())
-_ALIASES = {"dosaa": "dosa", "dosai": "dosa", "idly": "idli", "biriyani": "biryani"}
+_CITIES = ("bengaluru", "bangalore", "karnataka", "mumbai", "delhi", "hyderabad", "chennai", "pune")
+_SEARCH_WORDS = _FOOD_WORDS.union(_CITIES)
+_ALIASES = {
+    "dosaa": "dosa", "dosai": "dosa", "idly": "idli", "biriyani": "biryani",
+    "dough sa": "dosa", "pan ear": "paneer", "mum bye": "mumbai", "bombay": "mumbai",
+}
+# Speech recognition sometimes breaks a single menu or city name into two words.
+_ALIASES.update({
+    word[:i] + " " + word[i:]: word
+    for word in _SEARCH_WORDS for i in range(2, len(word) - 1)
+})
+_SEARCH_TOKEN = re.compile(r"\b(?:" + "|".join(map(re.escape, sorted(_ALIASES))) + r"|[a-z]{4,14})\b")
+_DIGITS = "zero one two three four five six seven eight nine".split()
+_SPOKEN_HUNDREDS = re.compile(
+    r"\b(under|below|within|up to|less than|at most|budget of) ("
+    + "|".join(_DIGITS[1:]) + r") hundred(?= (?:rupees?\b|in\b|from\b|without\b)|[.,!?]?$)"
+)
 _SEMANTIC_ALIASES = {
     "indian crepe": "dosa",
     "savory crepe": "dosa",
@@ -48,18 +64,29 @@ def normalize_food_language(text: str) -> str:
 
 def correct_food_spelling(text: str, changes: list[str] | None = None) -> str:
     text = normalize_food_language(text)
+    text = _SPOKEN_HUNDREDS.sub(lambda m: f"{m[1]} {_DIGITS.index(m[2]) * 100}", text)
+
     def correct(match: re.Match[str]) -> str:
         word = match.group().lower()
         if word in _ALIASES:
             return _ALIASES[word]
-        if word in _FOOD_WORDS or len(word) < 5:
+        if word in _SEARCH_WORDS:
             return match.group()
+        # Adjacent key swaps can include the first letters, even on short
+        # names like "dsoa". Only accept a unique dictionary match.
+        swaps = {word[:i] + word[i:i + 2][::-1] + word[i + 2:] for i in range(len(word) - 1)}
+        matches = swaps & _SEARCH_WORDS
+        if len(matches) == 1:
+            return next(iter(matches))
+        if len(word) < 5:
+            return word
         candidates = []
-        for term in _FOOD_WORDS:
+        for term in _SEARCH_WORDS:
             if term[:2] != word[:2] or abs(len(term) - len(word)) > 1:
                 continue
             score = SequenceMatcher(None, word, term).ratio()
-            if score >= (0.70 if min(len(word), len(term)) >= 7 else 0.80):
+            threshold = 0.70 if term in _FOOD_WORDS and min(len(word), len(term)) >= 7 else 0.80
+            if score >= threshold:
                 candidates.append(term)
         return candidates[0] if len(candidates) == 1 else match.group()
 
@@ -69,7 +96,7 @@ def correct_food_spelling(text: str, changes: list[str] | None = None) -> str:
             changes.append(f"“{match.group()}” as “{replacement}”")
         return replacement
 
-    return re.sub(r"\b[a-zA-Z]{4,14}\b", replace, text)
+    return _SEARCH_TOKEN.sub(replace, text)
 
 
 class GenieIntent(BaseModel):
@@ -485,14 +512,13 @@ def _fallback_intent(prompt: str) -> GenieIntent:
     elif any(word in text for word in ("chicken", "mutton", "non veg", "non-veg")):
         filters["diet"] = "nonveg"
     cuisines = ("south indian", "north indian", "street food", "seafood", "chinese", "healthy", "desserts")
-    cities = ("bengaluru", "bangalore", "karnataka", "mumbai", "delhi", "hyderabad", "chennai", "pune")
     if re.search(r"\bdesserts?\b", text):
         filters["cuisine"] = "desserts"
     for cuisine in cuisines:
         if cuisine in text:
             filters["cuisine"] = cuisine
             break
-    for city in cities:
+    for city in _CITIES:
         if city in text:
             filters["city"] = "Bengaluru" if city in {"bangalore", "karnataka"} else city.title()
             break
@@ -501,7 +527,7 @@ def _fallback_intent(prompt: str) -> GenieIntent:
     query = re.sub(r"[^a-z0-9 -]", " ", query)
     query = re.sub(r"\b(order|get|am|like|would|some|instead|only|rs|rupees)\b", "", query)
     query = re.sub(r"\b(vegetarian|vegan|veg|jain|eggetarian|non[ -]?veg(?:etarian)?)\b", "", query)
-    for term in (*cuisines, *cities):
+    for term in (*cuisines, *_CITIES):
         query = query.replace(term, "")
     query = re.sub(r"\b(a|an|the|that|arrive|arrives|ready|minutes?|find|show|me|something|anything|food|restaurant|restaurants|please|i|want|to|eat|under|with|no|peanuts|dairy|in|near|around|for|and|or|any|other|place|places|somewhere|anywhere|city|light|lunch|dinner|breakfast|meal|nice|good|tasty|spicy|office|order|one|two|three|four|five|six|seven|eight|nine|ten)\b", "", query)
     return _normalize_intent(GenieIntent(query=" ".join(query.split()), **filters))

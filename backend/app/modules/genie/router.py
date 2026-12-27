@@ -111,7 +111,7 @@ async def _search(payload, db, emit=None, profile=None, providers: ProviderTurn 
     corrections: list[str] = []
     weather_mode = wants_weather_suggestions(payload.prompt)
     meal = meal_now() if wants_suggestions(payload.prompt) or weather_mode else None
-    prompt = correct_food_spelling(normalize_request(payload.prompt), corrections)
+    prompt = correct_food_spelling(normalize_request(payload.prompt, corrections), corrections)
     state = getattr(payload, "state", {})
     replies = getattr(payload, "replies", [])
     context = [normalize_request(turn) for index, turn in enumerate(payload.context)
@@ -184,12 +184,12 @@ async def _search(payload, db, emit=None, profile=None, providers: ProviderTurn 
     if not recommendations:
         if plan.venue:
             reply = f"I couldn’t find a matching menu for {plan.venue.title()}{city}. Which restaurant should I try?"
-        elif plan.excluded or (profile and profile.allergens):
-            reply = f"I couldn’t find a match{city} with your allergy and other restrictions. Would you like a different dish?"
-        elif intent.max_price:
-            reply = f"I couldn’t find a match{city} within ₹{intent.max_price} including fees. Would you like a different dish?"
         else:
-            reply = f"I couldn’t find a matching dish{city}. Which other dish or city should I try?"
+            dish = f" for “{intent.query}”" if intent.query else ""
+            budget = f" within ₹{intent.max_price} including fees" if intent.max_price else ""
+            allergy = " with your allergy restrictions" if plan.excluded or (profile and profile.allergens) else ""
+            retry = "Could you repeat the dish name or say “show me food”?" if dish else "Which other dish or city should I try?"
+            reply = f"I couldn’t find a match{dish}{city}{budget}{allergy}. {retry}"
     elif plan.alternative:
         reply = f"I couldn’t find {intent.query}{city}. These are different dishes with a matching ingredient. Which option would you like instead?"
     elif weather:

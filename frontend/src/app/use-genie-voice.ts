@@ -4,7 +4,7 @@ type Recognizer = {
   lang: string;
   interimResults: boolean;
   continuous: boolean;
-  onresult: (event: { results: ArrayLike<ArrayLike<{ transcript: string; isFinal?: boolean }>> }) => void;
+  onresult: (event: { results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void;
   onerror: (event: { error: string }) => void;
   onend: () => void;
   start(): void;
@@ -60,7 +60,8 @@ export function useGenieVoice(
       mic.stop();
       return;
     }
-    const text = finalTranscript.current.trim() || visibleTranscript.current.trim();
+    setListening(false);
+    const text = visibleTranscript.current.trim();
     if (text && onTranscript) onTranscript(text);
   }
 
@@ -90,37 +91,43 @@ export function useGenieVoice(
       const startRecognition = () => {
         if (!keepListening.current) return;
         const mic = new Recognition();
+        // Each event contains the entire current session. Only carry over
+        // finalized words from earlier sessions when the browser restarts.
+        const prefix = finalTranscript.current;
         mic.lang = "en-IN";
         mic.continuous = true;
         mic.interimResults = true;
         active.current = mic;
         mic.onresult = event => {
           if (active.current !== mic) return;
-          let interim = "";
-          for (let index = 0; index < event.results.length; index += 1) {
-            const phrase = event.results[index]?.[0]?.transcript?.trim() || "";
-            if (!phrase) continue;
-            if (event.results[index]?.[0]?.isFinal) {
-              finalTranscript.current = `${finalTranscript.current} ${phrase}`.trim();
-            } else {
-              interim = `${interim} ${phrase}`.trim();
-            }
+          const finalized = [prefix], interim: string[] = [];
+          for (const result of Array.from(event.results)) {
+            const phrase = result[0]?.transcript.trim();
+            if (phrase) (result.isFinal ? finalized : interim).push(phrase);
           }
-          const text = `${finalTranscript.current} ${interim}`.trim();
+          const text = [...finalized, ...interim].join(" ").trim();
           if (text.length > 300) {
             keepListening.current = false;
+            active.current = null;
+            setListening(false);
+            setTranscript("");
+            setPrompt("");
             setNotice("Please keep the request under 300 characters.");
             mic.stop();
             return;
           }
+          finalTranscript.current = finalized.join(" ").trim();
           visibleTranscript.current = text;
           setTranscript(text);
           setPrompt(text);
         };
         mic.onerror = event => {
           if (active.current !== mic) return;
-          if (event.error === "not-allowed") {
+          if (event.error === "not-allowed" || event.error === "service-not-allowed") {
             keepListening.current = false;
+            active.current = null;
+            setListening(false);
+            setTranscript("");
             setNotice("Allow microphone access in your browser or type below.");
           } else if (event.error !== "no-speech") {
             setNotice("Couldn’t hear that. Keep speaking or tap stop to send.");
@@ -134,7 +141,7 @@ export function useGenieVoice(
             return;
           }
           setListening(false);
-          const text = finalTranscript.current.trim() || visibleTranscript.current.trim();
+          const text = visibleTranscript.current.trim();
           if (!text) {
             setTranscript("");
             setNotice("I didn’t catch anything. Try again or type your request.");

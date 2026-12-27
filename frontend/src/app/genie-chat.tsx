@@ -5,11 +5,12 @@ import { FormEvent, useEffect, useEffectEvent, useRef, useState } from "react";
 import { useGenieVoice } from "./use-genie-voice";
 import OrderSwoosh from "./order-swoosh";
 
-type Result = { id: string; name: string; city: string; cuisine: string; rating: number; min_dish_price: number | null; estimated_eta_minutes: number | null; featured_dish?: { id: string; name: string; price: number } | null };
+type Result = { id: string; name: string; city: string; cuisine: string; rating: number; min_dish_price: number | null; estimated_eta_minutes: number | null; travel_minutes?: number | null; featured_dish?: { id: string; name: string; price: number; quantity?: number; estimated_total?: number } | null };
 type Preview = {
   items: { dish_id: string; dish_name: string; quantity: number; line_total: number }[];
   subtotal: number; tax_amount: number; delivery_fee: number; total_amount: number;
   requires_second_confirmation: boolean;
+  max_total?: number | null; exceeds_default_budget?: boolean;
 };
 type Response = {
   reply: string; trace?: string[]; restaurants?: Result[]; action?: string; state?: Record<string, string>;
@@ -30,6 +31,8 @@ function OrderPreview({ preview, restaurant }: { preview: Preview; restaurant?: 
     <div><span>Tax</span><span>₹{preview.tax_amount}</span></div>
     <div><span>Delivery</span><span>{preview.delivery_fee ? "₹" + preview.delivery_fee : "Free"}</span></div>
     <div className="genie-total"><b>Total</b><b>₹{preview.total_amount}</b></div>
+    {preview.max_total != null && <small>Order limit including fees · ₹{preview.max_total}</small>}
+    {preview.exceeds_default_budget && <small>This total exceeds your saved budget.</small>}
     <p>{preview.requires_second_confirmation
       ? "This total is above ₹2,000. Reply yes to continue, then confirm again to place it."
       : "Place this order? Reply yes or haan to confirm."}</p>
@@ -38,7 +41,7 @@ function OrderPreview({ preview, restaurant }: { preview: Preview; restaurant?: 
 
 function spokenReply(data: Response) {
   const dishes = (data.restaurants ?? []).slice(0, 3).map(r =>
-    r.featured_dish ? r.featured_dish.name + " from " + r.name + " for " + r.featured_dish.price + " rupees." : r.name
+    r.featured_dish ? (r.featured_dish.quantity ?? 1) + " " + r.featured_dish.name + " from " + r.name + " for " + (r.featured_dish.estimated_total ?? r.featured_dish.price) + " rupees." : r.name
   );
   return [data.reply, ...dishes].join(" ");
 }
@@ -57,10 +60,8 @@ export default function GenieChat() {
   }, [open]);
   const [answer, setAnswer] = useState<Response | null>(null);
   const [celebrate, setCelebrate] = useState(false);
-  const [addedDish, setAddedDish] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [adding, setAdding] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [liveTrace, setLiveTrace] = useState<string[]>([]);
   const conversation = useRef<Record<string, string>>({});
@@ -69,7 +70,7 @@ export default function GenieChat() {
   const [status, setStatus] = useState("");
   useEffect(() => {
     if (open && thread.current) thread.current.scrollTop = thread.current.scrollHeight;
-  }, [open, messages, answer, error, addedDish, status]);
+  }, [open, messages, answer, error, status]);
   const readReply = useEffectEvent((reply: Response) => {
     if (open && voice.readAloud) voice.speak(spokenReply(reply));
   });
@@ -115,9 +116,8 @@ export default function GenieChat() {
     await send(prompt.trim());
   }
 
-  async function send(requestedPrompt: string) {
-    if (loading || adding || voice.listening || !requestedPrompt) return;
-    setAddedDish("");
+  async function send(requestedPrompt: string, fromCard?: Response) {
+    if (loading || voice.listening || !requestedPrompt) return;
     voice.silence();
     voice.setNotice("");
     setLoading(true); setError("");
@@ -132,6 +132,16 @@ export default function GenieChat() {
     try {
       const token = sessionStorage.getItem("twiggy_access_token") || "";
       if (!token) { window.location.assign("/login"); return; }
+      const requestState = { ...conversation.current };
+      if (fromCard) {
+        suggestions.current = displayedCards(fromCard);
+        requestState.search = fromCard.state?.search ?? "";
+        delete requestState.pending_quantity;
+        const limit = Number(fromCard.state?.max_total);
+        if (limit && (!requestState.max_total || limit < Number(requestState.max_total))) {
+          requestState.max_total = String(limit);
+        }
+      }
       // The latest reply is rendered separately until the next send. Exclude
       // menus, account records, tool traces and checkout state from chat history.
       const turns = messages.flatMap((message, index) => {
@@ -147,7 +157,7 @@ export default function GenieChat() {
           context: turns.map(turn => turn.prompt),
           replies: turns.map(turn => turn.reply),
           recommendations: suggestions.current,
-          state: conversation.current,
+          state: requestState,
         }),
       });
       if (!response.ok || !response.body) {
@@ -187,37 +197,21 @@ export default function GenieChat() {
       }
       if (data.placed_order_id) suggestions.current = [];
       if (data.action === "search") {
-        suggestions.current = (data.restaurants ?? []).flatMap(r =>
-          r.featured_dish ? [{ ...r.featured_dish, rating: r.rating, restaurant_name: r.name }] : []);
+        suggestions.current = displayedCards(data);
       }
       setLiveTrace(data.trace ?? []);
       setCelebrate(!!data.placed_order_id);
       setAnswer(data);
     } catch (reason) {
-      conversation.current = {};
+      const { max_total, search, tracked_order_id, last_dish } = conversation.current;
+      conversation.current = { max_total, search, tracked_order_id, last_dish };
       setError(reason instanceof Error ? reason.message : "Genie is unavailable right now.");
     } finally { setLoading(false); }
   }
 
-  async function addDish(result: Result) {
-    if (!result.featured_dish || loading || adding) return;
-    const token = sessionStorage.getItem("twiggy_access_token");
-    if (!token) { window.location.assign("/login"); return; }
-    setAdding(result.featured_dish.id); setError(""); setAddedDish("");
-    try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL ?? ""}/api/genie/cart`, {
-        method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ dish_id: result.featured_dish.id, quantity: 1 }),
-      });
-      const raw = await response.text();
-      let data: { detail?: string };
-      try { data = JSON.parse(raw); } catch { throw new Error("The cart service is unavailable. Please make sure the backend server is running."); }
-      if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Unable to add this dish.");
-      window.dispatchEvent(new Event("twiggy-cart-updated"));
-      conversation.current = { last_dish: result.featured_dish.id, tracked_order_id: watch };
-      setAddedDish(result.featured_dish.name);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Unable to add this dish."); }
-    finally { setAdding(""); }
+  function displayedCards(response: Response) {
+    return (response.restaurants ?? []).flatMap(r =>
+      r.featured_dish ? [{ ...r.featured_dish, rating: r.rating, restaurant_name: r.name }] : []);
   }
 
   function renderResults(response: Response) {
@@ -231,9 +225,14 @@ export default function GenieChat() {
             <strong>★ {result.rating.toFixed(1)}</strong>
           </Link>
           {dish && <div className="genie-pick">
-            <span>{dish.name}<b>₹{dish.price}</b></span>
-            <button type="button" onClick={() => addDish(result)} aria-label={`Add ${dish.name} from ${result.name} for ₹${dish.price}`}
-              disabled={loading || !!adding}>{adding === dish.id ? "Adding…" : "+ Add"}</button>
+            <span><span>{(dish.quantity ?? 1) > 1 ? dish.quantity + " × " : ""}{dish.name}</span>
+              <b>₹{dish.price} each</b>
+              {dish.estimated_total != null && <small>₹{dish.estimated_total} with tax and delivery</small>}
+              {result.estimated_eta_minutes != null && <small>{result.estimated_eta_minutes} min {result.travel_minutes == null ? "prep" : "estimated delivery"}</small>}
+            </span>
+            <button type="button" onClick={() => send(`Add option ${index + 1}`, response)}
+              aria-label={`Add ${dish.quantity ?? 1} × ${dish.name} from ${result.name}`}
+              disabled={busy}>+ Add{(dish.quantity ?? 1) > 1 ? " " + dish.quantity : ""}</button>
           </div>}
         </article>;
       })}
@@ -245,9 +244,9 @@ export default function GenieChat() {
     setCelebrate(false);
   }
 
-  const busy = loading || !!adding || voice.listening;
-  const approval = !addedDish && !error && answer?.state?.confirmation_id && answer.state;
-  const canReview = addedDish || (answer?.cart_updated && !approval);
+  const busy = loading || voice.listening;
+  const approval = !error && answer?.state?.confirmation_id && answer.state;
+  const canReview = answer?.cart_updated && !approval;
 
   return <>
     <button id="genie-chat-trigger" className="floating-genie" type="button" onClick={() => setOpen(true)}><span>✦</span> Ask Genie</button>
@@ -265,6 +264,7 @@ export default function GenieChat() {
             <span className="genie-welcome-icon">✦</span><h2>Hi, I’m Genie.</h2>
             <p>Ask in English or Hinglish, or tap the mic to dictate your order.</p>
             <button type="button" className="genie-suggestion" disabled={voice.listening} onClick={() => send("What should I eat now?")}>Suggest a meal for right now →</button>
+            <button type="button" className="genie-suggestion" disabled={voice.listening} onClick={() => send("What should I eat based on the weather?")}>Suggest for today’s weather →</button>
             <button type="button" className="genie-suggestion" disabled={voice.listening} onClick={() => send("Mumbai mein ₹300 ke andar veg dosa dikhao")}>Mumbai mein ₹300 ke andar veg dosa dikhao</button>
           </div>}
           {messages.map((message, index) => <div className={"genie-message " + message.role + (index === messages.length - 1 ? " incoming" : "")} key={message.id}><div className="genie-bubble">{message.content}{message.response && renderResults(message.response)}</div></div>)}
@@ -284,7 +284,6 @@ export default function GenieChat() {
             </div>
           </div>}
           {error && <div className="genie-message assistant"><div className="genie-bubble genie-error" role="alert">{error}</div></div>}
-          {addedDish && <div className="genie-message assistant"><div className="genie-bubble genie-success" role="status">{addedDish} was added to your cart.</div></div>}
           {canReview && <div className="genie-checkout-actions">
             <button type="button" disabled={busy} onClick={() => send("Review my cart")}>Review cart →</button>
           </div>}

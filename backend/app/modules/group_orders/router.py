@@ -16,6 +16,7 @@ from app.guardrails.diet import is_diet_compatible
 from app.modules.cart.models import Cart
 from app.modules.cart.repository import get_or_create_cart
 from app.modules.cart.service import merge_cart_dish
+from app.guardrails.budget import check_cart_budget
 from app.modules.dishes.repository import find_restaurant_menu
 from app.modules.group_orders.models import GroupOrder
 from app.modules.restaurants.models import Restaurant
@@ -175,6 +176,7 @@ async def finish(payload: Finish, user=Depends(get_current_app_user), db: AsyncS
         if current + count > 20:
             raise HTTPException(409, "Reduce the quantity to at most 20 per dish including your cart.")
         merge_cart_dish(cart, menu[dish_id], count)
+    check_cart_budget(cart)
     await db.delete(group)
     await db.commit()
     return {"ready": True}

@@ -13,6 +13,8 @@ class OrderPreviewItem(BaseModel):
 
 
 class OrderPreviewResponse(BaseModel):
+    max_total: int | None = None
+    exceeds_default_budget: bool = False
     confirmation_id: UUID
     cart_id: UUID
     restaurant_id: str

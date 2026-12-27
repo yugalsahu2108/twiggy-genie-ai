@@ -44,5 +44,7 @@ def markdown_report(summary: dict[str, Any], results: list[dict[str, Any]]) -> s
             f"{item.get('action', 'error')} | {item.get('tool_calls', 0)} | "
             f"{item.get('latency_ms', 0):.0f} ms | {item.get('constraint_violations', 0)} |"
         )
-    lines.extend(["", "Tool-call counts are derived from the user-facing Genie action trace and agent turns."])
+    lines.extend(["", "Counts include dispatched commerce operations across turns. A menu batch counts once.",
+                  "Costs use provider usage where available and a character-based estimate otherwise.",
+                  "Approval scenarios stop before the final yes. Labelled alternatives require a separate selection."])
     return "\n".join(lines) + "\n"

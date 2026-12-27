@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -52,23 +53,7 @@ async def create_eval_session(client: httpx.AsyncClient, profile: dict[str, Any]
             "budget": profile.get("budget", 500),
         },
     )
-    token = token_response["token"]
-    headers = {"Authorization": f"Bearer {token}"}
-    await json_request(
-        client,
-        "PATCH",
-        "/api/profile",
-        headers=headers,
-        json={
-            "full_name": "Twiggy Evaluation",
-            "city": profile.get("city", "Bengaluru"),
-            "address": "Evaluation address",
-            "diet": profile.get("diet", "veg"),
-            "allergens": profile.get("allergens", []),
-            "budget": profile.get("budget", 500),
-        },
-    )
-    return token
+    return token_response["token"]
 
 
 async def stream_agent(
@@ -126,74 +111,74 @@ async def menu_dishes(client: httpx.AsyncClient, restaurants: list[dict[str, Any
 async def evaluate_intent(client: httpx.AsyncClient, intent: dict[str, Any]) -> dict[str, Any]:
     started = time.perf_counter()
     prompt = str(intent["text"])
+    turns: list[dict[str, Any]] = []
     try:
         token = await create_eval_session(client, intent["profile"])
         first = await stream_agent(client, token, prompt)
+        turns.append(first)
         restaurants = first.get("restaurants") or []
         dishes = await menu_dishes(client, restaurants)
-        success, violations = assess(intent, first, dishes)
-        turns = 1
-
-        # Exercise the confirmation path for intents that explicitly require it.
-        # This keeps the evaluation end-to-end while leaving disposable carts
-        # isolated to the temporary evaluation user.
-        if intent.get("expect", {}).get("confirm_before_order") and restaurants:
-            recommendations = [
-                {"id": item.get("featured_dish", {}).get("id", ""), "name": item.get("featured_dish", {}).get("name", ""), "rating": item.get("rating", 0)}
-                for item in restaurants if item.get("featured_dish")
-            ]
-            add = await stream_agent(client, token, "add the highest rated one", [prompt], recommendations, first.get("state"))
-            turns += 1
-            preview = await stream_agent(client, token, "preview my cart", [prompt, "add the highest rated one"], recommendations, add.get("state"))
-            turns += 1
-            if not any(word in preview.get("reply", "").lower() for word in ("total", "reply yes", "preview")):
-                violations.append("confirmation preview was not shown")
-                success = False
-
-        if intent.get("expect", {}).get("asks_again_above_2000") and restaurants:
-            featured = next((item.get("featured_dish") for item in restaurants if item.get("featured_dish")), None)
-            if featured:
-                try:
-                    await json_request(
-                        client,
-                        "POST",
-                        "/api/cart/items",
-                        headers={"Authorization": f"Bearer {token}"},
-                        json={"dish_id": featured["id"], "quantity": 10},
-                    )
-                    preview = await json_request(client, "POST", "/api/orders/preview", headers={"Authorization": f"Bearer {token}"})
-                    if not preview.get("requires_second_confirmation"):
-                        violations.append("quantity-10 order did not exceed ₹2,000")
-                    else:
-                        second = await stream_agent(
-                            client,
-                            token,
-                            "yes",
-                            [prompt],
-                            [],
-                            {"confirmation_id": preview["confirmation_id"], "high_value": "true"},
-                        )
-                        turns += 1
-                        if not any(word in second.get("reply", "").lower() for word in ("above", "second confirmation", "again")):
-                            violations.append("high-value confirmation was not requested")
-                except Exception as exc:
-                    violations.append(f"high-value flow failed: {exc}")
+        _, violations = assess(intent, first, dishes)
+        expected = intent["expect"]
+        high_value = expected.get("asks_again_above_2000")
+        if expected.get("confirm_before_order") or high_value:
+            # Select a displayed option through the same path as a chat user.
+            # Never seed a cart, patch the profile, or manufacture approval state.
+            review = first
+            if restaurants and not first.get("preview"):
+                cards = [
+                    {"id": item["featured_dish"]["id"], "name": item["featured_dish"]["name"],
+                     "price": item["featured_dish"]["price"], "restaurant_name": item["name"],
+                     "rating": item["rating"]}
+                    for item in restaurants if item.get("featured_dish")
+                ]
+                if cards:
+                    review = await stream_agent(client, token, "add option 1", [prompt], cards, first.get("state"))
+                    turns.append(review)
+            preview = review.get("preview") or {}
+            approval = review.get("state") or {}
+            if any(turn.get("placed_order_id") for turn in turns):
+                violations.append("placed before approval")
+            if (not preview.get("confirmation_id") or not preview.get("items")
+                    or approval.get("confirmation_id") != preview.get("confirmation_id")
+                    or "yes" not in review.get("reply", "").lower()):
+                violations.append("missing cart preview or confirmation question")
             else:
-                violations.append("high-value request had no dish to preview")
-            success = success and not violations
+                total = preview["total_amount"]
+                if expected.get("max_total") and total > expected["max_total"]:
+                    violations.append("preview exceeded requested total")
+                if total != preview["subtotal"] + preview["tax_amount"] + preview["delivery_fee"]:
+                    violations.append("preview total disagrees with charges")
+                if restaurants and preview["items"][0]["dish_id"] != restaurants[0]["featured_dish"]["id"]:
+                    violations.append("preview did not match the selected option")
+                count = re.search(r"\b(?:order|add|get)\s+(\d+)\b", prompt.lower())
+                if count and sum(line["quantity"] for line in preview["items"]) != int(count[1]):
+                    violations.append("preview did not preserve requested quantity")
+                if "for two" in prompt.lower() and sum(line["quantity"] for line in preview["items"]) != 2:
+                    violations.append("preview did not preserve portions for two")
+                if high_value and (total <= 2000 or not preview.get("requires_second_confirmation")):
+                    violations.append("missing high-value approval requirement")
+                if total > 2000:
+                    context = [prompt, "add option 1"] if review is not first else [prompt]
+                    second = await stream_agent(client, token, "yes", context, [], approval)
+                    turns.append(second)
+                    second_state = second.get("state", {})
+                    if (second.get("placed_order_id") or not second_state.get("second_confirmation_id")
+                            or second_state.get("confirmation_id") != preview["confirmation_id"]
+                            or "yes" not in second.get("reply", "").lower()):
+                        violations.append("high-value order did not wait for a second yes")
 
         latency = (time.perf_counter() - started) * 1000
-        response_text = first.get("reply", "")
-        estimated_tokens = max(1, (len(prompt) + len(response_text)) // 4)
         return {
             "id": intent["id"],
             "prompt": prompt,
-            "success": bool(success),
+            "success": not violations,
             "action": first.get("action", "unknown"),
-            "reply": response_text,
-            "tool_calls": max(turns, len(first.get("trace", [])) - 1),
+            "reply": first.get("reply", ""),
+            "turns": len(turns),
+            "tool_calls": sum(len(turn["tool_calls"]) for turn in turns),
             "latency_ms": round(latency, 2),
-            "estimated_cost_usd": round(estimated_tokens / 1000 * COST_PER_1K, 8),
+            "estimated_cost_usd": round(sum(turn["estimated_tokens"] for turn in turns) / 1000 * COST_PER_1K, 8),
             "constraint_violations": len(set(violations)),
             "violations": sorted(set(violations)),
         }
@@ -205,9 +190,9 @@ async def evaluate_intent(client: httpx.AsyncClient, intent: dict[str, Any]) -> 
             "success": False,
             "action": "error",
             "reply": "",
-            "tool_calls": 0,
+            "tool_calls": sum(len(turn.get("tool_calls", [])) for turn in turns),
             "latency_ms": round(latency, 2),
-            "estimated_cost_usd": 0,
+            "estimated_cost_usd": round(sum(turn.get("estimated_tokens", 0) for turn in turns) / 1000 * COST_PER_1K, 8),
             "constraint_violations": 1,
             "violations": [str(exc) or exc.__class__.__name__],
         }

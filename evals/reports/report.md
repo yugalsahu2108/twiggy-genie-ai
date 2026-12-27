@@ -1,53 +1,55 @@
 # M6 Genie evaluation results
 
 - Intents: **40**
-- Success rate: **95.0%** (38/40)
-- Constraint violations: **2**
-- Average tool calls: **3.55**
-- Average latency: **14261.52 ms**
-- Estimated LLM cost: **$0.000368**
+- Success rate: **97.5%** (39/40)
+- Constraint violations: **1**
+- Average tool calls: **2.15**
+- Average latency: **7434.0 ms**
+- Estimated LLM cost: **$0.001248**
 
 | ID | Result | Action | Tool calls | Latency | Violations |
 |---:|:---:|---|---:|---:|---:|
-| 1 | FAIL | search | 4 | 14378 ms | 1 |
-| 2 | PASS | search | 4 | 21685 ms | 0 |
-| 3 | PASS | search | 4 | 16289 ms | 0 |
-| 4 | PASS | search | 1 | 7024 ms | 0 |
-| 5 | FAIL | search | 4 | 14228 ms | 1 |
-| 6 | PASS | search | 4 | 14002 ms | 0 |
-| 7 | PASS | search | 4 | 14380 ms | 0 |
-| 8 | PASS | search | 4 | 22683 ms | 0 |
-| 9 | PASS | search | 4 | 13881 ms | 0 |
-| 10 | PASS | search | 4 | 12754 ms | 0 |
-| 11 | PASS | change_quantity | 1 | 7340 ms | 0 |
-| 12 | PASS | search | 4 | 16762 ms | 0 |
-| 13 | PASS | search | 4 | 14890 ms | 0 |
-| 14 | PASS | search | 4 | 13174 ms | 0 |
-| 15 | PASS | search | 4 | 21813 ms | 0 |
-| 16 | PASS | search | 4 | 14272 ms | 0 |
-| 17 | PASS | search | 4 | 11759 ms | 0 |
-| 18 | PASS | change_quantity | 1 | 7589 ms | 0 |
-| 19 | PASS | search | 4 | 15712 ms | 0 |
-| 20 | PASS | search | 4 | 15260 ms | 0 |
-| 21 | PASS | search | 4 | 14031 ms | 0 |
-| 22 | PASS | search | 4 | 20538 ms | 0 |
-| 23 | PASS | search | 4 | 13729 ms | 0 |
-| 24 | PASS | search | 4 | 12235 ms | 0 |
-| 25 | PASS | change_quantity | 1 | 6852 ms | 0 |
-| 26 | PASS | search | 4 | 15339 ms | 0 |
-| 27 | PASS | search | 4 | 16690 ms | 0 |
-| 28 | PASS | search | 4 | 14014 ms | 0 |
-| 29 | PASS | search | 4 | 20796 ms | 0 |
-| 30 | PASS | search | 4 | 13508 ms | 0 |
-| 31 | PASS | search | 4 | 12809 ms | 0 |
-| 32 | PASS | change_quantity | 1 | 7706 ms | 0 |
-| 33 | PASS | search | 4 | 15530 ms | 0 |
-| 34 | PASS | search | 4 | 15060 ms | 0 |
-| 35 | PASS | search | 4 | 13039 ms | 0 |
-| 36 | PASS | search | 4 | 20331 ms | 0 |
-| 37 | PASS | search | 4 | 13061 ms | 0 |
-| 38 | PASS | search | 4 | 11718 ms | 0 |
-| 39 | PASS | change_quantity | 1 | 7086 ms | 0 |
-| 40 | PASS | search | 4 | 16516 ms | 0 |
+| 1 | PASS | search | 4 | 20929 ms | 0 |
+| 2 | PASS | search | 4 | 13840 ms | 0 |
+| 3 | PASS | search | 2 | 4994 ms | 0 |
+| 4 | FAIL | conversation | 0 | 2799 ms | 1 |
+| 5 | PASS | search | 5 | 15349 ms | 0 |
+| 6 | PASS | search | 1 | 3000 ms | 0 |
+| 7 | PASS | search | 2 | 8975 ms | 0 |
+| 8 | PASS | search | 4 | 11201 ms | 0 |
+| 9 | PASS | search | 2 | 8796 ms | 0 |
+| 10 | PASS | search | 1 | 3109 ms | 0 |
+| 11 | PASS | clarify | 1 | 3044 ms | 0 |
+| 12 | PASS | search | 2 | 8793 ms | 0 |
+| 13 | PASS | search | 2 | 4515 ms | 0 |
+| 14 | PASS | search | 2 | 8799 ms | 0 |
+| 15 | PASS | search | 4 | 11845 ms | 0 |
+| 16 | PASS | search | 2 | 8730 ms | 0 |
+| 17 | PASS | search | 2 | 3225 ms | 0 |
+| 18 | PASS | clarify | 1 | 3044 ms | 0 |
+| 19 | PASS | search | 2 | 8618 ms | 0 |
+| 20 | PASS | search | 1 | 2925 ms | 0 |
+| 21 | PASS | search | 2 | 8907 ms | 0 |
+| 22 | PASS | search | 4 | 10291 ms | 0 |
+| 23 | PASS | search | 2 | 8682 ms | 0 |
+| 24 | PASS | search | 2 | 3224 ms | 0 |
+| 25 | PASS | clarify | 1 | 3054 ms | 0 |
+| 26 | PASS | search | 2 | 7628 ms | 0 |
+| 27 | PASS | search | 2 | 5090 ms | 0 |
+| 28 | PASS | search | 2 | 8751 ms | 0 |
+| 29 | PASS | search | 4 | 11812 ms | 0 |
+| 30 | PASS | search | 2 | 8664 ms | 0 |
+| 31 | PASS | search | 2 | 3207 ms | 0 |
+| 32 | PASS | clarify | 1 | 3049 ms | 0 |
+| 33 | PASS | search | 2 | 9209 ms | 0 |
+| 34 | PASS | search | 1 | 3640 ms | 0 |
+| 35 | PASS | search | 2 | 9428 ms | 0 |
+| 36 | PASS | search | 4 | 12053 ms | 0 |
+| 37 | PASS | search | 2 | 9312 ms | 0 |
+| 38 | PASS | search | 2 | 3736 ms | 0 |
+| 39 | PASS | clarify | 1 | 3309 ms | 0 |
+| 40 | PASS | search | 2 | 7783 ms | 0 |
 
-Tool-call counts are derived from the user-facing Genie action trace and agent turns.
+Counts include dispatched commerce operations across turns. A menu batch counts once.
+Costs use provider usage where available and a character-based estimate otherwise.
+Approval scenarios stop before the final yes. Labelled alternatives require a separate selection.

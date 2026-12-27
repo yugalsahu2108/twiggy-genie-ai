@@ -5,6 +5,17 @@ from app.modules.dishes.models import Dish
 from app.modules.restaurants.models import Restaurant
 
 
+async def find_menu_dishes(db: AsyncSession, restaurant_ids: list[str]) -> list[Dish]:
+    """Read the same catalog for a single menu or a batch of search candidates."""
+    if not restaurant_ids:
+        return []
+    result = await db.execute(
+        select(Dish).where(Dish.restaurant_id.in_(restaurant_ids))
+        .order_by(Dish.rating.desc(), Dish.name.asc(), Dish.id)
+    )
+    return list(result.scalars().all())
+
+
 async def find_restaurant_menu(
     db: AsyncSession,
     restaurant_id: str,
@@ -17,11 +28,4 @@ async def find_restaurant_menu(
     if restaurant is None:
         return None, []
 
-    dish_result = await db.execute(
-        select(Dish)
-        .where(Dish.restaurant_id == restaurant_id)
-        .order_by(Dish.rating.desc(), Dish.name.asc())
-    )
-    dishes = list(dish_result.scalars().all())
-
-    return restaurant, dishes
+    return restaurant, await find_menu_dishes(db, [restaurant_id])

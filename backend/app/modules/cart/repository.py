@@ -12,9 +12,15 @@ from app.modules.users.models import Profile
 async def get_cart(
     db: AsyncSession,
     user_id: UUID,
+    *,
+    lock: bool = False,
 ) -> Cart | None:
+    if lock:
+        # Read the lines only after any concurrent edit or placement commits.
+        await db.scalar(select(Cart.id).where(Cart.user_id == user_id).with_for_update())
     result = await db.execute(
         select(Cart)
+        .execution_options(populate_existing=lock)
         .options(
             joinedload(Cart.items).joinedload(CartItem.dish)
         )
@@ -28,7 +34,7 @@ async def get_or_create_cart(
     db: AsyncSession,
     user_id: UUID,
 ) -> Cart:
-    cart = await get_cart(db, user_id)
+    cart = await get_cart(db, user_id, lock=True)
 
     if cart is not None:
         return cart

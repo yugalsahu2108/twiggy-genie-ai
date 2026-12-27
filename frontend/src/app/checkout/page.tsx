@@ -14,6 +14,7 @@ type Preview = {
   items: { dish_name: string; quantity: number; unit_price: number; line_total: number }[];
   subtotal: number; tax_amount: number; delivery_fee: number;
   total_amount: number; requires_second_confirmation: boolean;
+  max_total?: number | null; exceeds_default_budget?: boolean;
 };
 type SecondConfirmation = { second_confirmation_id: string };
 type Order = { id: string; status: string; eta_minutes: number; total_amount: number };
@@ -128,6 +129,8 @@ export default function CheckoutPage() {
           <div className="summary-line"><span>Taxes (5%)</span><strong>₹{preview.tax_amount}</strong></div>
           <div className="summary-line"><span>Delivery fee</span><strong>{preview.delivery_fee ? `₹${preview.delivery_fee}` : "Free"}</strong></div>
           <div className="summary-total"><strong>Total</strong><strong>₹{preview.total_amount}</strong></div>
+          {preview.max_total != null && <small>Order limit including fees · ₹{preview.max_total}</small>}
+          {preview.exceeds_default_budget && <p role="status">This total exceeds your saved budget.</p>}
           {preview.requires_second_confirmation && <>
             <p className="summary-note">Orders above ₹2,000 need one extra confirmation before placing.</p>
             <button className="text-button checkout-confirm" disabled={confirming || !!secondConfirmationId} onClick={confirmHighValueOrder}>

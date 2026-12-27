@@ -35,6 +35,19 @@ def wants_suggestions(text: str) -> bool:
     ))
 
 
+def wants_weather_suggestions(text: str) -> bool:
+    normalized = text.lower().strip(" ?!.")
+    weather_word = re.search(
+        r"\b(?:weather|rain|rainy|raining|hot|cold|temperature|mausam|baarish|barish|barsaat|garmi|thand)\b",
+        normalized,
+    )
+    food_word = re.search(
+        r"\b(?:eat|order|food|meal|suggest|recommend|kha+u+n?|khana|khau|khaana|dish)\b",
+        normalized,
+    )
+    return bool(weather_word and food_word)
+
+
 def normalize_request(text: str) -> str:
     """Keep dish names, numbers and constraints for the normal search parser."""
     text = text.lower().strip(" ?!.,")
@@ -58,12 +71,26 @@ def direct_action(prompt: str) -> GenieAction | None:
         return GenieAction(action="confirm_order")
     if is_how_to(text):
         return None
+    if re.fullmatch(r"(?:please )?(?:make|set|change) (?:it|that|this|the quantity)(?: to)? (?:one|two|three|four|five|\d+)(?: please)?", text):
+        value = text.removesuffix(" please").split()[-1]
+        quantity = int(value) if value.isdigit() else ["one", "two", "three", "four", "five"].index(value) + 1
+        return GenieAction(action="change_quantity", quantity=quantity if 1 <= quantity <= 20 else None)
+    if re.fullmatch(r"(?:please )?(?:show|view|preview|review|check|what(?:'s| is) in)(?: me)? (?:the |my )?(?:cart|bill|basket)(?: please)?", text):
+        return GenieAction(action="preview_order")
+    if re.fullmatch(r"(?:please )?(?:empty|clear) (?:my |the )?(?:cart|basket)(?: please)?", text):
+        return GenieAction(action="clear_cart")
+    if re.fullmatch(r"(?:please )?(?:delete|remove|take out) (?:it|this|that)(?: from (?:my |the )?cart)?", text):
+        return GenieAction(action="remove_from_cart", dish_name="it")
+    if re.search(r"\b(?:how many|number of|count)\b.*\borders?\b", text):
+        return GenieAction(action="order_history")
     if re.search(r"\b(?:moongfali|mungfali|peanuts?|eggs?|soy|dairy|gluten|shellfish) nahi+n? (?:chahiye|chaiye)\b", text):
         return GenieAction(action="search")
     if re.search(r"\b(?:nahi+n?|mat|no thanks|do not|don't)\b", text) or text in {"no", "nah", "नहीं"}:
         return GenieAction(action="conversation", message="decline")
     if re.fullmatch(r"(?:namaste|namaskar|kaise ho|kya haal hai|hello ji)", text):
         return GenieAction(action="conversation", message="greeting")
+    if wants_weather_suggestions(text):
+        return GenieAction(action="search")
     if wants_suggestions(text):
         return GenieAction(action="search")
     if re.match(r"^(?:why|what does)\b", text):

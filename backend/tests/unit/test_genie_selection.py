@@ -79,7 +79,7 @@ class ChatCheckoutTests(IsolatedAsyncioTestCase):
             self.assertTrue(bill.cart_updated)
             self.assertEqual(bill.state["confirmation_id"], str(preview.confirmation_id))
             reviewed = await ask("please order it", bill.state)
-            add.assert_awaited_once_with(db, user.id, "D2", 2, commit=False)
+            add.assert_awaited_once_with(db, user.id, "D2", 2, commit=False, max_total=None)
             place.assert_not_awaited()
             result = await ask("yes", reviewed.state)
             self.assertTrue(result.placed_order_id)

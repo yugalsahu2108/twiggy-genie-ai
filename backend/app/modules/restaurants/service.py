@@ -63,6 +63,8 @@ async def search_restaurants(
                 price_band=restaurant.price_band,
                 min_dish_price=min_dish_price,
                 estimated_eta_minutes=estimated_eta,
+                travel_minutes=(estimated_eta - (min_prep_minutes or 0)
+                                if latitude is not None and longitude is not None else None),
             )
         )
 

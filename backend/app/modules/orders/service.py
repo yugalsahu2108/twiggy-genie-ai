@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.guardrails.cart import cart_guardrail_violations
+from app.guardrails.budget import enforce_total
 from app.modules.cart.repository import get_cart, get_user_profile
 
 from app.modules.orders.repository import get_order_for_user
@@ -14,7 +15,7 @@ from app.modules.orders.schemas import TrackOrderResponse
 from app.modules.orders.schemas import CancelOrderRequest
 
 from app.modules.orders.models import Order, OrderEvent, OrderItem
-from app.modules.orders.repository import get_confirmation_for_user
+from app.modules.confirmation.repository import ensure_unexpired, get_active_confirmation
 from app.modules.orders.schemas import (
     OrderResponse,
     PlaceOrderRequest,
@@ -29,7 +30,7 @@ async def place_user_order(
     user_id: UUID,
     payload: PlaceOrderRequest,
 ) -> OrderResponse:
-    confirmation = await get_confirmation_for_user(
+    confirmation = await get_active_confirmation(
         db=db,
         confirmation_id=payload.confirmation_id,
         user_id=user_id,
@@ -51,7 +52,7 @@ async def place_user_order(
             detail="This order requires a second confirmation.",
         )
 
-    cart = await get_cart(db, user_id)
+    cart = await get_cart(db, user_id, lock=True)
 
     if cart is None or not cart.items:
         raise HTTPException(
@@ -110,6 +111,8 @@ async def place_user_order(
         for item in cart.items
     )
     total_amount = calculate_order_totals(subtotal).total
+    enforce_total(total_amount, cart.max_total)
+    enforce_total(total_amount, confirmation.preview_snapshot.get("max_total"))
     if total_amount != confirmation.total_amount:
         raise HTTPException(409, "Prices changed. Review a new order preview.")
 
@@ -125,6 +128,7 @@ async def place_user_order(
         customer_longitude=profile.longitude,
     )
 
+    ensure_unexpired(confirmation)
     order = Order(
         user_id=user_id,
         restaurant_id=restaurant.id,
@@ -150,6 +154,7 @@ async def place_user_order(
         )
 
     cart.items.clear()
+    cart.max_total = None
     cart.restaurant_id = None
     cart.version += 1
 

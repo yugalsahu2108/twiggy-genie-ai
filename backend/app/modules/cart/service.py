@@ -4,6 +4,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.guardrails.allergens import find_allergen_conflicts
+from app.guardrails.budget import check_cart_budget
 from app.guardrails.diet import is_diet_compatible
 from app.modules.cart.models import CartItem
 from app.modules.cart.repository import (
@@ -42,6 +43,7 @@ def build_cart_response(cart) -> CartResponse:
         )
 
     return CartResponse(
+        max_total=cart.max_total,
         id=cart.id,
         restaurant_id=cart.restaurant_id,
         items=items,
@@ -113,6 +115,7 @@ async def add_item_to_cart(
     cart = await get_or_create_cart(db, user_id)
 
     merge_cart_dish(cart, dish, payload.quantity)
+    check_cart_budget(cart, payload.max_total)
     if commit:
         await db.commit()
     else:
@@ -120,10 +123,15 @@ async def add_item_to_cart(
     return build_cart_response(cart)
 
 
+class CartRestaurantConflict(HTTPException):
+    def __init__(self):
+        super().__init__(409, "A cart can contain dishes from only one restaurant.")
+
+
 def merge_cart_dish(cart, dish, quantity: int) -> None:
     """Merge a validated line. Checkout enforces confirmation on the final total."""
     if cart.restaurant_id not in (None, dish.restaurant_id):
-        raise HTTPException(409, "A cart can contain dishes from only one restaurant.")
+        raise CartRestaurantConflict()
     cart.restaurant_id = dish.restaurant_id
 
     item = next((line for line in cart.items if line.dish_id == dish.id), None)
@@ -147,8 +155,10 @@ async def update_cart_item(
     user_id: UUID,
     dish_id: str,
     payload: UpdateCartItemRequest,
+    *,
+    commit: bool = True,
 ) -> CartResponse:
-    cart = await get_cart(db, user_id)
+    cart = await get_cart(db, user_id, lock=True)
 
     if cart is None:
         raise HTTPException(
@@ -199,8 +209,12 @@ async def update_cart_item(
 
     item.quantity = payload.quantity
     cart.version += 1
+    check_cart_budget(cart, payload.max_total)
 
-    await db.commit()
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
 
     return build_cart_response(cart)
 
@@ -210,8 +224,10 @@ async def remove_cart_item(
     user_id: UUID,
     dish_id: str,
     commit: bool = True,
+    *,
+    replacing: bool = False,
 ) -> CartResponse:
-    cart = await get_cart(db, user_id)
+    cart = await get_cart(db, user_id, lock=True)
     if cart is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cart not found.")
 
@@ -225,6 +241,8 @@ async def remove_cart_item(
     cart.version += 1
     if not cart.items:
         cart.restaurant_id = None
+        if not replacing:
+            cart.max_total = None
     if commit:
         await db.commit()
     else:

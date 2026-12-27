@@ -180,9 +180,27 @@ def _retry_seconds(header: str, default: int) -> int:
 class ProviderTurn:
     """Share rate limits across action selection and search for one message."""
 
-    def __init__(self):
+    def __init__(self, emit=None):
         self.blocked: set[tuple[str, str]] = set()
         self.local_search = False
+        self.emit = emit
+        self.calls: list[str] = []
+        self.tokens = 0
+
+    async def call(self, name, fn, *args, **kwargs):
+        """Count dispatched commerce operations, including batched menu reads."""
+        self.calls.append(name)
+        if self.emit:
+            self.emit(f"Calling {name}")
+        return await fn(*args, **kwargs)
+
+    def record_tokens(self, data, messages, tool):
+        total = (data.get("usage") or {}).get("total_tokens")
+        if isinstance(total, int) and total > 0:
+            self.tokens += total
+        else:
+            # Some streaming providers omit usage. Estimate the full successful exchange.
+            self.tokens += max(1, len(json.dumps([messages, tool, data.get("choices")], ensure_ascii=False)) // 4)
 
     def available(self):
         for name, secret, model, url in _providers():
@@ -262,7 +280,7 @@ def _fallback_action(prompt: str) -> GenieAction:
         return GenieAction(action="order_history")
     if re.search(r"\b(?:what|which).*(?:ordered|bought|purchased)\b|\b(?:recent|latest|last)\s+orders?\b", text):
         return GenieAction(action="order_history")
-    if re.search(r"\b(?:empty|clear|remove everything|empty out)\b.*\bcart\b", text):
+    if re.search(r"\b(?:empty|clear|remove everything|empty out)\b.*\bcart\b", text) and not re.search(r"\b(?:add|order|replace)\b", text):
         return GenieAction(action="clear_cart")
     if re.search(r"\b(?:remove|delete|take out)\b", text):
         name = re.sub(r".*?\b(?:remove|delete|take out)\b", "", text).replace("from my cart", "").strip()
@@ -277,12 +295,12 @@ def _fallback_action(prompt: str) -> GenieAction:
     if quantity:
         words = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5}
         count = words[quantity.group(2)] if quantity.group(2) in words else int(quantity.group(2))
-        return GenieAction(action="change_quantity", dish_name=quantity.group(1), quantity=count)
-    if re.search(r"\b(?:add|include|put|select|choose|take|get)\b", text):
+        return GenieAction(action="change_quantity", dish_name=quantity.group(1), quantity=count if 1 <= count <= 20 else None)
+    if re.search(r"\b(?:add|include|put|select|choose|take)\b", text):
         if re.search(r"highest|top|best|maximum|highest-rated", text):
             return GenieAction(action="add_to_cart", selection="highest_rating")
         rating = re.search(r"(\d+(?:\.\d+)?)\s*(?:rating|stars?)", text)
-        if rating:
+        if rating and float(rating.group(1)) <= 5:
             return GenieAction(action="add_to_cart", selection="named", rating=float(rating.group(1)))
         clear_before = bool(re.search(r"(?:empty|clear|remove).*cart", text))
         return GenieAction(action="add_to_cart", selection="first" if re.search(r"it|that|first|new one", text) else "named", dish_name=re.sub(r".*?\b(?:add|include|put|select|choose|take|get)\b", "", text).strip(), clear_before=clear_before)
@@ -341,7 +359,9 @@ async def interpret_action(
                         json={"model": model, "messages": messages, "tools": [ACTION_TOOL], "tool_choice": "required"},
                     )
                     response.raise_for_status()
-                    action = _read_action(response.json())
+                    data = response.json()
+                    providers.record_tokens(data, messages, ACTION_TOOL)
+                    action = _read_action(data)
                     if explain and action.action != "conversation":
                         raise ValueError("How-to requests cannot execute actions")
             except (httpx.HTTPError, TimeoutError, ValueError, TypeError, KeyError, IndexError) as exc:
@@ -356,19 +376,20 @@ async def interpret_action(
 
 
 def _normalize_intent(intent: GenieIntent) -> GenieIntent:
-    query = normalize_food_language(intent.query)
+    query = correct_food_spelling(intent.query)
+    query = re.sub(r"\b(?:under|within|in|ready in)?\s*\d+\s*(?:minutes?|mins?)\b", " ", query)
+    query = re.sub(r"\b(?:under|below|less than|within|up to)\s*(?:₹|rs\.?|inr)?\s*[\d,]+", " ", query)
     query = re.sub(r"\b(vegetarian|vegan|veg|jain|eggetarian|non[ -]?veg(?:etarian)?)\b", "", query)
     query = re.sub(r"\b(?:a|an|the|that|arrive|arrives|ready|minutes?|light|lunch|dinner|breakfast|meal|food|something|anything|nice|good|tasty|spicy|please|office|order)\b", "", query)
     query = re.sub(r"\b(?:for\s+)?(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+)\b", "", query)
-    query = re.sub(r"\b(under|below|less than|within)\s*₹?\s*\d+\b", "", query)
-    query = re.sub(r"\b(?:ready|delivery|in)\s*(?:under|within)?\s*\d+\s*(?:min|minute)s?\b", "", query)
-    return intent.model_copy(update={"query": " ".join(query.split())})
+    query = re.sub(r"\b(?:for|of|plates?|servings?|portions?|delivered|delivery|in|me|and|some)\b", " ", query)
+    return intent.model_copy(update={"query": " ".join(re.findall(r"\w+", query))})
 
 
 def _fallback_intent(prompt: str) -> GenieIntent:
     text = prompt.strip().lower()
     filters: dict[str, Any] = {}
-    eta_pattern = r"\b(?:(?:ready|delivery|in)\s*(?:under|within)?\s*)(\d+)\s*(?:min|minute)s?\b"
+    eta_pattern = r"\b(?:(?:ready|delivery|in|within|under)\s*(?:under|within)?\s*)?(\d+)\s*(?:min|minute)s?\b"
     eta = re.search(eta_pattern, text)
     text = re.sub(eta_pattern, " ", text)
     budget = re.search(r"(?:under|below|less than|within)\s*₹?\s*(\d+)", text)
@@ -388,6 +409,8 @@ def _fallback_intent(prompt: str) -> GenieIntent:
         filters["diet"] = "nonveg"
     cuisines = ("south indian", "north indian", "street food", "seafood", "chinese", "healthy", "desserts")
     cities = ("bengaluru", "bangalore", "karnataka", "mumbai", "delhi", "hyderabad", "chennai", "pune")
+    if re.search(r"\bdesserts?\b", text):
+        filters["cuisine"] = "desserts"
     for cuisine in cuisines:
         if cuisine in text:
             filters["cuisine"] = cuisine
@@ -397,6 +420,7 @@ def _fallback_intent(prompt: str) -> GenieIntent:
             filters["city"] = "Bengaluru" if city in {"bangalore", "karnataka"} else city.title()
             break
     query = re.sub(r"(?:under|below|less than|within)\s*₹?\s*\d+", "", text)
+    query = re.sub(r"\b(?:desserts?|from|could|can|you|want|bring|send|give|delivered|deliver|suggest|recommend|mild|less|not|options?|more)\b", " ", query)
     query = re.sub(r"[^a-z0-9 -]", " ", query)
     query = re.sub(r"\b(order|get|am|like|would|some|instead|only|rs|rupees)\b", "", query)
     query = re.sub(r"\b(vegetarian|vegan|veg|jain|eggetarian|non[ -]?veg(?:etarian)?)\b", "", query)
@@ -477,9 +501,12 @@ async def interpret_prompt(
                     if emit is None:
                         response = await client.post(url, headers=headers, json=body)
                         response.raise_for_status()
-                        intent = _read_search_call(response.json())
+                        data = response.json()
+                        providers.record_tokens(data, messages, SEARCH_TOOL)
+                        intent = _read_search_call(data)
                     else:
                         function = {"name": "", "arguments": ""}
+                        usage = None
                         async with client.stream("POST", url, headers=headers, json={**body, "stream": True}) as response:
                             response.raise_for_status()
                             async for line in response.aiter_lines():
@@ -488,7 +515,9 @@ async def interpret_prompt(
                                 data = line[5:].strip()
                                 if data == "[DONE]":
                                     break
-                                for choice in json.loads(data).get("choices", []):
+                                chunk = json.loads(data)
+                                usage = chunk.get("usage") or usage
+                                for choice in chunk.get("choices", []):
                                     for call in choice.get("delta", {}).get("tool_calls", []):
                                         if call.get("index", 0) != 0:
                                             raise ValueError("Unexpected extra search")
@@ -497,7 +526,9 @@ async def interpret_prompt(
                                         function["arguments"] += delta.get("arguments") or ""
                                         if function["name"] == "search_restaurants":
                                             emit(f"{name} · receiving search parameters ({len(function['arguments'])} characters)")
-                        intent = _read_search_call({"choices": [{"message": {"tool_calls": [{"function": function}]}}]})
+                        data = {"usage": usage, "choices": [{"message": {"tool_calls": [{"function": function}]}}]}
+                        providers.record_tokens(data, messages, SEARCH_TOOL)
+                        intent = _read_search_call(data)
             except (httpx.HTTPError, TimeoutError, ValueError, TypeError, KeyError, IndexError) as exc:
                 providers.failed("search", name, model, exc)
                 continue

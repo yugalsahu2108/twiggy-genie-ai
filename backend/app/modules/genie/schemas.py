@@ -3,7 +3,7 @@ from typing import Annotated
 from pydantic import BaseModel, Field
 
 from app.modules.confirmation.schemas import OrderPreviewResponse
-from app.modules.restaurants.schemas import RestaurantSearchResult
+from app.modules.restaurants.schemas import RestaurantSummary
 
 
 class GenieSearchRequest(BaseModel):
@@ -14,11 +14,13 @@ class GenieSearchRequest(BaseModel):
 
 
 class GenieAddToCartRequest(BaseModel):
+    max_total: int | None = Field(default=None, gt=0, le=2147483647)
     dish_id: str = Field(min_length=1, max_length=10)
     quantity: int = Field(default=1, ge=1, le=20)
 
 
 class GenieSearchResponse(BaseModel):
+    memory: str = Field(default="", exclude=True)
     reply: str
     filters: dict[str, str | int | float]
     trace: list[str] = Field(default_factory=list)
@@ -41,6 +43,8 @@ class GenieAgentRequest(GenieSearchRequest):
 
 
 class GenieAgentResponse(BaseModel):
+    tool_calls: list[str] = Field(default_factory=list)
+    estimated_tokens: int = 0
     reply: str
     action: str
     placed_order_id: str | None = None
@@ -57,7 +61,9 @@ class GenieFeaturedDish(BaseModel):
     id: str
     name: str
     price: int
+    quantity: int = 1
+    estimated_total: int | None = None
 
 
-class GenieRestaurantResult(RestaurantSearchResult):
+class GenieRestaurantResult(RestaurantSummary):
     featured_dish: GenieFeaturedDish | None = None

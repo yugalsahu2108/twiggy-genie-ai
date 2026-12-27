@@ -43,6 +43,7 @@ class Cart(Base):
         nullable=False,
         default=1,
     )
+    max_total: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -64,6 +65,7 @@ class Cart(Base):
     )
 
     __table_args__ = (
+        CheckConstraint("max_total > 0", name="ck_cart_max_total"),
         CheckConstraint(
             "version >= 1",
             name="ck_carts_version",

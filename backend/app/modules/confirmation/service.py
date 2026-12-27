@@ -5,22 +5,24 @@ from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.guardrails.cart import cart_guardrail_violations
+from app.guardrails.budget import check_cart_budget
 from app.modules.cart.repository import get_cart, get_user_profile
-from app.modules.confirmation.repository import create_confirmation
+from app.modules.confirmation.repository import create_confirmation, ensure_unexpired, get_active_confirmation
 from app.modules.confirmation.schemas import (
     OrderPreviewItem,
     OrderPreviewResponse,
     SecondConfirmationResponse,
 )
-from app.modules.confirmation.repository import get_active_confirmation
 from app.utils.pricing import calculate_order_totals
 
 
 async def preview_user_order(
     db: AsyncSession,
     user_id: UUID,
+    *,
+    max_total: int | None = None,
 ) -> OrderPreviewResponse:
-    cart = await get_cart(db, user_id)
+    cart = await get_cart(db, user_id, lock=True)
 
     if cart is None or not cart.items:
         raise HTTPException(
@@ -44,6 +46,7 @@ async def preview_user_order(
             detail={"message": "Cart no longer satisfies your saved preferences.", "violations": violations},
         )
 
+    check_cart_budget(cart, max_total)
     items = []
     subtotal = 0
 
@@ -63,6 +66,7 @@ async def preview_user_order(
 
     totals = calculate_order_totals(subtotal)
     snapshot = {
+        "max_total": cart.max_total,
         "restaurant_id": cart.restaurant_id,
         "items": [
             item.model_dump()
@@ -86,6 +90,8 @@ async def preview_user_order(
     await db.commit()
 
     return OrderPreviewResponse(
+        max_total=cart.max_total,
+        exceeds_default_budget=totals.total > profile.budget,
         confirmation_id=confirmation.id,
         cart_id=cart.id,
         restaurant_id=cart.restaurant_id,
@@ -112,12 +118,16 @@ async def confirm_high_value_order(
             detail="Invalid, expired, or already-used confirmation ID.",
         )
 
+    cart = await get_cart(db, user_id, lock=True)
+    if not cart or cart.id != confirmation.cart_id or cart.version != confirmation.cart_version:
+        raise HTTPException(409, "Cart changed after preview. Create a new preview.")
     if confirmation.total_amount <= 2000:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="This order does not require a second confirmation.",
         )
 
+    ensure_unexpired(confirmation)
     if confirmation.second_confirmation_id is None:
         confirmation.second_confirmation_id = uuid4()
         confirmation.second_confirmed_at = func.now()

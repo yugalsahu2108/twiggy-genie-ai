@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.database import get_db
+from app.modules.evaluation.session import evaluation_user
 from app.modules.users.models import Profile, User
 
 from app.db.supabase import get_supabase
@@ -42,10 +43,14 @@ async def get_current_user(
         ) from exc
 
 async def get_current_app_user(
-    supabase_user=Depends(get_current_user),
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    supabase: AsyncClient = Depends(get_supabase),
     db: AsyncSession = Depends(get_db),
 ) -> User:
-    """Find or create the application user linked to Supabase Auth."""
+    """Resolve a short-lived evaluation session or a regular Supabase account."""
+    if credentials and credentials.scheme.lower() == "bearer" and credentials.credentials.startswith("eval_"):
+        return await evaluation_user(db, credentials.credentials)
+    supabase_user = await get_current_user(credentials, supabase)
 
     supabase_user_id = UUID(str(supabase_user.id))
 
@@ -57,6 +62,8 @@ async def get_current_app_user(
     app_user = result.scalar_one_or_none()
 
     if app_user is not None:
+        if not app_user.is_active:
+            raise HTTPException(403, "Account disabled.")
         return app_user
 
     app_user = User(

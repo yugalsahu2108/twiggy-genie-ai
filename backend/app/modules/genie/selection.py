@@ -8,7 +8,9 @@ _ORDINALS = {
     "first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "sixth": 6,
     "pehla": 1, "pehli": 1, "dusra": 2, "doosra": 2, "teesra": 3,
 }
-_COUNTS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6}
+_COUNTS = {word: number for number, word in enumerate(
+    "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split(), 1
+)}
 _POSITION = re.compile(
     r"\b(" + "|".join(_ORDINALS) + r")\b|\b(\d+)(?:st|nd|rd|th)\b|"
     r"(?:#|\b(?:option|number|card|choice|result)\s*#?\s*)(\d+)\b"
@@ -34,6 +36,21 @@ def _words(text: str) -> set[str]:
     return set(re.findall(r"\w+", text.casefold()))
 
 
+def requested_quantity(prompt: str) -> int | None:
+    text = prompt.casefold()
+    match = _QUANTITY.search(text)
+    if match:
+        value = match[1] or match[2]
+    else:
+        match = re.search(r"\bfor\s+(\d+|" + "|".join(_COUNTS) + r")\s*(?:people|persons?)?\s*[.!?]*$", text)
+        if not match:
+            return None
+        value = match[1]
+        if value.isdigit() and int(value) > 20 and not re.search(r"people|persons?", text):
+            return None
+    return int(value) if value.isdigit() else _COUNTS[value]
+
+
 def selection_action(
     prompt: str, action: GenieAction, pending: bool, cards: list[GenieRecommendationInput],
 ) -> GenieAction:
@@ -47,8 +64,8 @@ def selection_action(
         _ORDINALS[word] if word else int(ordinal or number)
         for word, ordinal, number in _POSITION.findall(text)
     }
-    if pending and text.isdecimal():
-        positions.add(int(text))
+    if pending and text.lstrip("#").isdecimal():
+        positions.add(int(text.lstrip("#")))
     ratings = {float(a or b or c) for a, b, c in _RATING.findall(text)}
     rank = None
     if re.search(r"\b(?:cheapest|least expensive|lowest[- ]price[d]?|sabse sasta)\b", text):
@@ -148,4 +165,14 @@ def resolve_choice(
         return None, "I couldn’t match all those details. Which option number should I add?"
     numbers = ", ".join(f"#{i}" for i, _ in matches)
     return None, f"Several options match ({numbers}). Which number should I add?"
+
+
+def cart_lines(cart, label: str, last_dish: str | None):
+    """Resolve pronouns against a real cart line, leaving ambiguous edits for clarification."""
+    words = _words(label) - {"please", "from", "in", "cart", "my", "the", "to", "dish"}
+    if words <= {"this", "that", "it", "one", "last"}:
+        if last_dish:
+            return [item for item in cart.items if item.dish_id == last_dish]
+        return list(cart.items)
+    return [item for item in cart.items if words <= _words(item.dish_name)]
 

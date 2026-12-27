@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import get_current_app_user
@@ -22,10 +22,12 @@ router = APIRouter(
 async def preview_order(
     user=Depends(get_current_app_user),
     db: AsyncSession = Depends(get_db),
+    max_total: int | None = Query(default=None, gt=0, le=2147483647),
 ) -> OrderPreviewResponse:
     return await preview_user_order(
         db=db,
         user_id=UUID(str(user.id)),
+        max_total=max_total,
     )
 
 

@@ -1,10 +1,20 @@
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
+from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.confirmation.models import OrderConfirmation
+
+
+def ensure_unexpired(confirmation: OrderConfirmation) -> None:
+    """Time can pass while waiting for a cart or confirmation row lock."""
+    expires_at = confirmation.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at <= datetime.now(timezone.utc):
+        raise HTTPException(400, "Confirmation expired. Preview the cart again.")
 
 
 async def get_active_confirmation(
@@ -19,7 +29,7 @@ async def get_active_confirmation(
             OrderConfirmation.used_at.is_(None),
             OrderConfirmation.invalidated_at.is_(None),
             OrderConfirmation.expires_at > datetime.now(timezone.utc),
-        )
+        ).with_for_update().execution_options(populate_existing=True)
     )
 
     return result.scalar_one_or_none()

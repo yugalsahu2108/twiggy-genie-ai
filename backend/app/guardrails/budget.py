@@ -14,6 +14,11 @@ _BUDGET = re.compile(
 )
 
 
+def without_budget(prompt: str) -> str:
+    """Keep price constraints out of dish and restaurant names."""
+    return _BUDGET.sub(" ", prompt)
+
+
 def stated_limit(prompt: str, previous: str = "") -> int | None:
     """Recognize monetary bounds independently of the language model."""
     match = _BUDGET.search(prompt)

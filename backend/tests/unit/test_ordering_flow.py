@@ -17,9 +17,10 @@ from app.modules.cart.service import add_item_to_cart, view_user_cart
 from app.modules.confirmation.models import OrderConfirmation
 from app.modules.confirmation.service import preview_user_order
 from app.modules.dishes.models import Dish
+from app.modules.genie.ai import GenieIntent
 from app.modules.genie.router import genie_agent, genie_agent_stream
 from app.modules.genie.schemas import GenieAgentRequest, GenieRecommendationInput
-from app.modules.genie.search import SearchPlan, exclusions, without_exclusions
+from app.modules.genie.search import SearchPlan, exclusions, plan_search, without_exclusions
 from app.modules.orders.models import Order, OrderEvent, OrderItem
 from app.modules.orders.schemas import CancelOrderRequest, PlaceOrderRequest
 from app.modules.orders.service import cancel_user_order, place_user_order, track_user_order
@@ -185,6 +186,61 @@ class OrderingFlow(IsolatedAsyncioTestCase):
         self.assertEqual(final["preview"]["confirmation_id"], final["state"]["confirmation_id"])
         self.assertEqual("".join(data["text"] for kind, data in events if kind == "delta"), final["reply"])
         self.assertIsNone(self.session.scalar(select(Order)))
+
+    def test_catalogue_names_and_city_limits_are_distinct(self):
+        for restaurant in self.session.scalars(select(Restaurant)):
+            with self.subTest(restaurant=restaurant.name):
+                text = f"order dosa from {restaurant.name} under 400 within 30 minutes"
+                plan = plan_search(text, GenieIntent(), {}, [])
+                self.assertEqual(plan.venue, restaurant.name)
+                self.assertEqual((plan.intent.max_price, plan.intent.max_eta), (400, 30))
+        for city in self.session.scalars(select(Restaurant.city).distinct()):
+            for limit in ("under 300", "at most 300", "up to Rs. 300", "with a budget of 300"):
+                with self.subTest(city=city, limit=limit):
+                    plan = plan_search(f"order dosa from {city} {limit}", GenieIntent(), {}, [])
+                    self.assertEqual((plan.venue, plan.intent.query), ("", "dosa"))
+                    self.assertEqual((plan.intent.city, plan.intent.max_price), (city.lower(), 300))
+
+    async def test_from_city_budget_through_confirmation(self):
+        prompt = "Order dosa from mumbai under 300"
+        options = await self.ask(prompt)
+        self.assertTrue(options.restaurants, options.reply)
+        plan = SearchPlan.restore(options.state)
+        self.assertEqual((plan.intent.query, plan.intent.city, plan.venue), ("dosa", "mumbai", ""))
+        self.assertEqual(plan.intent.max_price, 300)
+        for row in options.restaurants:
+            self.assertEqual(row.city, "Mumbai")
+            self.assertIn("Dosa", row.featured_dish.name)
+            self.assertLessEqual(row.featured_dish.estimated_total, 300)
+        review = await self.ask("add option 1", options)
+        self.assertEqual(review.preview.total_amount, options.restaurants[0].featured_dish.estimated_total)
+        self.assertEqual(review.preview.max_total, 300)
+        self.assertIsNone(self.session.scalar(select(Order)))
+        placed = await self.ask("yes", review)
+        order = self.session.get(Order, UUID(placed.placed_order_id))
+        self.assertEqual(order.total_amount, review.preview.total_amount)
+
+    async def test_model_search_from_city_with_price_and_eta(self):
+        parsed = GenieIntent(query="dosa", city="Mumbai", max_price=300, max_eta=60)
+        request = GenieAgentRequest(prompt="Order dosa from Mumbai within 60 minutes under 300")
+        with patch("app.modules.genie.router.interpret_prompt", return_value=parsed):
+            response = await genie_agent_stream(request, self.user, self.db)
+            events = [block async for block in response.body_iterator]
+        self.assertTrue(events[-1].startswith("event: complete"), events[-1])
+        result = json.loads(events[-1].splitlines()[1].removeprefix("data: "))
+        self.assertTrue(result["restaurants"], result["reply"])
+        self.assertFalse(SearchPlan.restore(result["state"]).venue)
+        for row in result["restaurants"]:
+            self.assertLessEqual(row["estimated_eta_minutes"], 60)
+            self.assertLessEqual(row["featured_dish"]["estimated_total"], 300)
+
+    async def test_named_venue_with_budget_stays_restricted(self):
+        result = await self.ask("order dosa from Desi Kitchen 74 under 400")
+        self.assertEqual([r.id for r in result.restaurants], ["R074"], result.reply)
+        self.assertLessEqual(result.restaurants[0].featured_dish.estimated_total, 400)
+        over_budget = await self.ask("order dosa from Desi Kitchen 74 under 300")
+        self.assertFalse(over_budget.restaurants)
+        self.assertEqual(SearchPlan.restore(over_budget.state).venue, "desi kitchen 74")
 
     async def test_order_with_edits_and_simulation(self):
         options = await self.ask("order dosa in Mumbai without peanuts and dairy")

@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic_core import from_json
 
 from app.core.config import settings
+from app.guardrails.budget import without_budget
 from app.modules.genie.schemas import GenieRecommendationInput
 
 
@@ -453,12 +454,21 @@ def _normalize_intent(intent: GenieIntent) -> GenieIntent:
     return intent.model_copy(update={"query": " ".join(re.findall(r"\w+", query))})
 
 
+_ETA = re.compile(
+    r"\b(?:(?:ready|delivery|in|within|under)\s*(?:under|within)?\s*)?(\d+)\s*(?:min|minute)s?\b",
+    re.I,
+)
+
+
+def without_search_limits(prompt: str) -> str:
+    return without_budget(_ETA.sub(" ", prompt))
+
+
 def _fallback_intent(prompt: str) -> GenieIntent:
     text = prompt.strip().lower()
     filters: dict[str, Any] = {}
-    eta_pattern = r"\b(?:(?:ready|delivery|in|within|under)\s*(?:under|within)?\s*)?(\d+)\s*(?:min|minute)s?\b"
-    eta = re.search(eta_pattern, text)
-    text = re.sub(eta_pattern, " ", text)
+    eta = _ETA.search(text)
+    text = _ETA.sub(" ", text)
     budget = re.search(r"(?:under|below|less than|within)\s*₹?\s*(\d+)", text)
     if budget and 0 < int(budget.group(1)) <= 2147483647:
         filters["max_price"] = int(budget.group(1))
@@ -486,8 +496,8 @@ def _fallback_intent(prompt: str) -> GenieIntent:
         if city in text:
             filters["city"] = "Bengaluru" if city in {"bangalore", "karnataka"} else city.title()
             break
-    query = re.sub(r"(?:under|below|less than|within)\s*₹?\s*\d+", "", text)
-    query = re.sub(r"\b(?:what about|how about|desserts?|from|could|can|you|want|bring|send|give|delivered|deliver|suggest|recommend|mild|less|not|options?|more)\b", " ", query)
+    query = without_budget(text)
+    query = re.sub(r"\b(?:what about|how about|desserts?|from|at|could|can|you|want|bring|send|give|delivered|deliver|suggest|recommend|mild|less|not|options?|more)\b", " ", query)
     query = re.sub(r"[^a-z0-9 -]", " ", query)
     query = re.sub(r"\b(order|get|am|like|would|some|instead|only|rs|rupees)\b", "", query)
     query = re.sub(r"\b(vegetarian|vegan|veg|jain|eggetarian|non[ -]?veg(?:etarian)?)\b", "", query)

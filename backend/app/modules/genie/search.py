@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field, ValidationError
 from app.guardrails.allergens import find_allergen_conflicts, normalize_allergen
 from app.guardrails.budget import stated_limit
 from app.guardrails.diet import is_diet_compatible
-from app.modules.genie.ai import GenieIntent, _fallback_intent
+from app.modules.genie.ai import GenieIntent, _fallback_intent, without_search_limits
 from app.modules.genie.language import MEALS
 from app.modules.genie.schemas import GenieFeaturedDish, GenieRestaurantResult
 from app.modules.genie.selection import requested_quantity
@@ -21,7 +21,10 @@ _EXCLUSION = re.compile(
     rf"\b(?:without|no|avoid|allergic to|allergy to|exclude|free of|free from)\s+({_LIST})\b"
     rf"|\b({_LIST})[ -](?:free|allerg(?:y|ies))\b", re.I,
 )
-_VENUE = re.compile(r"\b(?:from|at)\s+([a-z][\w'’-]*(?:\s+[\w'’-]+){1,5}\s+\d+)\b", re.I)
+_VENUE = re.compile(
+    r"\b(?:from|at)\s+([a-z][\w'’-]*(?:\s+[a-z][\w'’-]*){1,5}\s+\d+)\b"
+    r"(?!\.\d|\s*(?:stars?|rating|people|portions?|plates?|servings?)\b)", re.I,
+)
 
 
 def exclusions(text: str) -> set[str]:
@@ -65,8 +68,12 @@ class SearchPlan(BaseModel):
 def plan_search(prompt: str, parsed: GenieIntent, state: dict[str, str], context: list[str]) -> SearchPlan:
     """An explicit current constraint wins over a model guess or an earlier turn."""
     last = SearchPlan.restore(state)
-    local = _fallback_intent(without_exclusions(prompt))
-    venue = _VENUE.search(prompt)
+    food_request = without_exclusions(prompt)
+    local = _fallback_intent(food_request)
+    # Only a restaurant's own number should be part of its name. Keep the
+    # original prompt for enforcing the user's budget and delivery deadline.
+    names = without_search_limits(food_request)
+    venue = _VENUE.search(names)
     refinement = not local.query and not local.cuisine and not venue
     inherited = last.intent if refinement else GenieIntent()
     query = parsed.query or local.query
@@ -78,7 +85,7 @@ def plan_search(prompt: str, parsed: GenieIntent, state: dict[str, str], context
     if local.cuisine and not local.query:
         query = ""
     if venue:
-        query = _fallback_intent(prompt[:venue.start()]).query
+        query = _fallback_intent(names[:venue.start()]).query
     limit = stated_limit(prompt, state.get("max_total", ""))
     eta = local.max_eta or parsed.max_eta or inherited.max_eta
     if limit is None:

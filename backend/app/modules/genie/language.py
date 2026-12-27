@@ -121,8 +121,15 @@ def direct_action(prompt: str) -> GenieAction | None:
         return GenieAction(action="search")
     if re.fullmatch(r"(?:mera |my )?order (?:cancel karo|cancel kar ?do)|cancel my order", text):
         return GenieAction(action="cancel_order")
-    if re.search(r"\b(?:track (?:my )?order|where is my order|order (?:kaha+n?|kab|track|ka status)|status of my (?:last )?order)\b", text):
+    if re.fullmatch(r"(?:please )?(?:show (?:me )?)?(?:my )?(?:last|latest|(?:most )?recent) order(?: please)?", text):
         return GenieAction(action="track_order")
+    if re.search(
+        r"\b(?:track|where(?: is|'s)|status (?:of|for)) (?:the |my )?(?:(?:most )?recent |latest |last )?"
+        r"(?:food|delivery|order)\b|\b(?:food|delivery|order) status\b|\border (?:kaha+n?|kab|track|ka status)\b",
+        text,
+    ):
+        reference = re.search(r"(?:#|\border (?:id )?)([a-f0-9]{8}(?:(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})?)\b", text)
+        return GenieAction(action="track_order", order_id=reference[1] if reference else "")
     if re.fullmatch(r"(?:mera )?cart (?:khali|khaali|clear) (?:karo|kar ?do)", text):
         return GenieAction(action="clear_cart")
     remove = re.fullmatch(r"(?:cart se )?(.+?) (?:cart se )?(?:hatao|hata do|remove karo)", text)

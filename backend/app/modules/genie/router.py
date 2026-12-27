@@ -373,6 +373,16 @@ async def _run_agent(payload: GenieAgentRequest, user, db: AsyncSession, emit, p
     ))
     if replace_cart and not direct and not is_how_to(payload.prompt):
         direct = GenieAction(action="add_to_cart", clear_before=True)
+    # A bare dish name immediately after tracking or listing orders can
+    # identify a past order. Keep order contents out of the model context.
+    orders = None
+    if not direct and payload.state.get("order_context") == "true" and not is_how_to(command):
+        orders = await providers.call("order_history", get_orders_for_user, db, user.id)
+        for order in orders:
+            if any(command in {item.dish_name.casefold(), item.dish_name.partition(" (")[0].casefold()}
+                   for item in order.items):
+                direct = GenieAction(action="track_order", order_id=str(order.id))
+                break
     action = direct or await interpret_action(
         payload.prompt, payload.context, payload.recommendations, payload.replies,
         recent_cart_edit=bool(payload.state.get("last_dish")),
@@ -650,23 +660,42 @@ async def _run_agent(payload: GenieAgentRequest, user, db: AsyncSession, emit, p
 
 
 
-    orders = await providers.call("order_history", get_orders_for_user, db, user.id)
-    active = [order for order in orders if order.status not in {"DELIVERED", "CANCELLED"}]
-    selected_order = next((order for order in orders if str(order.id).startswith(action.order_id)), None) if action.order_id else (active[0] if active else None)
+    if orders is None:
+        orders = await providers.call("order_history", get_orders_for_user, db, user.id)
     if action.action in {"track_order", "cancel_order"}:
-        if not action.order_id and orders and re.search(r"\b(?:last|latest|most recent)\b", payload.prompt.lower()):
-            selected_order = orders[0]
-        elif not action.order_id and action.action == "cancel_order" and len(active) > 1:
+        active = [order for order in orders if order.status not in {"DELIVERED", "CANCELLED"}]
+        latest = orders[0] if orders else None
+        if action.order_id:
+            selected_order = next((order for order in orders if str(order.id).startswith(action.order_id)), None)
+        elif re.search(r"\b(?:last|latest|most recent)\b", command) or (
+            action.action == "track_order" and re.search(r"\brecent\b", command)
+        ):
+            selected_order = latest
+        elif action.action == "track_order":
+            selected_order = next(
+                (order for order in active if str(order.id) == state.get("tracked_order_id")),
+                active[0] if active else latest,
+            )
+        elif len(active) > 1:
             choices = ", ".join(f"#{str(order.id)[:8]}" for order in active[:5])
             return GenieAgentResponse(reply=f"Which order should I cancel ({choices})?", action="clarify", trace=trace, state=state)
+        else:
+            selected_order = active[0] if active else None
         if emit:
             emit("Checking your order status")
         if selected_order is None:
-            return GenieAgentResponse(reply="I could not find an active order for that request.", action=action.action, trace=trace, state=state)
+            reply = "I could not find an active order for that request."
+            if action.action == "track_order":
+                reply = "I couldn't find that order in your recent orders." if orders else "You have no orders yet."
+            return GenieAgentResponse(reply=reply, action=action.action, trace=trace, state=state)
         if action.action == "cancel_order":
             return GenieAgentResponse(reply=f"Cancel order #{str(selected_order.id)[:8]}? Reply yes to confirm.", action="cancel_order", trace=trace, state={**state, "cancel_order_id": str(selected_order.id)})
         tracked = await providers.call("track_order", track_user_order, db, user.id, selected_order.id)
+        items = ", ".join(f"{item.quantity} × {item.dish_name}" for item in tracked.items)
         reply = f"Order #{str(tracked.id)[:8]} is {tracked.status.replace('_', ' ').lower()}."
+        if items:
+            reply += f" You ordered {items}."
+        state["order_context"] = "true"
         if tracked.status not in {"CANCELLED", "DELIVERED"}:
             reply += f" Estimated delivery is {tracked.eta_minutes} minutes."
             state["tracked_order_id"] = str(tracked.id)
@@ -684,6 +713,7 @@ async def _run_agent(payload: GenieAgentRequest, user, db: AsyncSession, emit, p
                 for item in order.items:
                     recent_items.append(f"{item.quantity} × {item.dish_name}")
             reply = "Recently, you ordered " + ", ".join(recent_items[:8]) + "."
+            state["order_context"] = "true"
         else:
             reply = f"You have {len(orders)} order{'s' if len(orders) != 1 else ''} in your history, including {len(completed)} active or completed order{'s' if len(completed) != 1 else ''}."
         return GenieAgentResponse(reply=reply, action="order_history", trace=trace + ["Counting your saved orders"], state=state)

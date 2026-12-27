@@ -269,6 +269,66 @@ class OrderingFlow(IsolatedAsyncioTestCase):
         self.assertIsNotNone(order.delivered_at)
         self.assertEqual(await advance_due_orders(self.db, 0), 0)
 
+    async def test_food_status_recent_order_and_dish_followup(self):
+        await self.add("D2444")
+        placed = await self.ask("yes", await self.ask("preview my cart"))
+        dosa = self.session.get(Order, UUID(placed.placed_order_id))
+        dosa.placed_at = datetime.now(timezone.utc) - timedelta(minutes=5)
+        dosa.status = "DELIVERED"
+        self.session.commit()
+        await self.add("D1834")
+        newer = await self.ask("yes", await self.ask("preview my cart"))
+
+        with patch("app.modules.genie.router.interpret_action", side_effect=AssertionError("Unexpected model call")):
+            status = await self.ask("status of my food?")
+            self.assertEqual(status.action, "track_order")
+            self.assertEqual(status.state["tracked_order_id"], newer.placed_order_id)
+            self.assertIn("Mysore Masala Dosa", status.reply)
+            recent = await self.ask("recent order", status, context=["status of my food?"])
+            self.assertEqual(recent.action, "track_order")
+            self.assertIn(newer.placed_order_id[:8], recent.reply)
+            request = GenieAgentRequest(prompt="masala dosa", state=recent.state,
+                                        context=["status of my food?", "recent order"], replies=["", ""])
+            stream = await genie_agent_stream(request, self.user, self.db)
+            events = [block async for block in stream.body_iterator]
+            self.assertTrue(events[-1].startswith("event: complete"), events[-1])
+            answer = json.loads(events[-1].splitlines()[1].removeprefix("data: "))
+            self.assertEqual(answer["action"], "track_order")
+            self.assertIn(str(dosa.id)[:8], answer["reply"])
+            self.assertIn("delivered", answer["reply"])
+            self.assertNotIn("tracked_order_id", answer["state"])
+            self.assertEqual(answer["tool_calls"], ["order_history", "track_order"])
+
+        history = await self.ask("recent orders", recent)
+        self.assertEqual(history.action, "order_history")
+        self.assertIn("Mysore Masala Dosa", history.reply)
+        self.assertIn("delivered", (await self.ask("masala dosa", history)).reply)
+        self.assertEqual((await self.ask("find masala dosa", history)).action, "search")
+        self.assertEqual((await self.ask("masala dosa")).action, "search")
+        by_id = await self.ask(f"track my order #{str(dosa.id)[:8]}")
+        self.assertIn("delivered", by_id.reply)
+        self.assertIn("2 orders", (await self.ask("how many orders have I placed?")).reply)
+        self.assertEqual(len(self.session.scalars(select(Order)).all()), 2)
+
+    async def test_tracking_with_no_active_orders_and_unknown_id(self):
+        empty = await self.ask("where is my food?")
+        self.assertEqual(empty.action, "track_order")
+        self.assertIn("no orders", empty.reply.lower())
+        await self.add()
+        placed = await self.ask("yes", await self.ask("preview my cart"))
+        order_id = UUID(placed.placed_order_id)
+        await cancel_user_order(self.db, self.user.id, order_id, CancelOrderRequest())
+        for prompt in ("status of my food?", "latest order", "my order status", "track my order"):
+            with self.subTest(prompt=prompt):
+                result = await self.ask(prompt)
+                self.assertEqual(result.action, "track_order")
+                self.assertIn("cancelled", result.reply)
+                self.assertNotIn("tracked_order_id", result.state)
+        missing = await self.ask(f"track my order #{uuid4()}")
+        self.assertNotIn(placed.placed_order_id[:8], missing.reply)
+        self.assertNotIn("track_order", missing.tool_calls)
+        self.assertNotIn("cancel_order_id", (await self.ask("cancel my order")).state)
+
     async def test_cancelled_order_stays_cancelled(self):
         await self.add()
         review = await self.ask("preview my cart")

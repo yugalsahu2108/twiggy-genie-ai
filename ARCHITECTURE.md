@@ -38,8 +38,8 @@ flowchart TD
 ```
 
 [FastAPI startup](backend/app/main.py) registers the REST routes, mounts the
-stateless MCP transport and starts the simulator. All three run in the same
-backend process. [Genie](backend/app/modules/genie/router.py) calls the
+stateless MCP transport and starts the simulator worker when its interval
+is positive. They share one backend process. [Genie](backend/app/modules/genie/router.py) calls the
 [tool functions](backend/app/mcp_server/server.py) and underlying services
 in process. This avoids a second HTTP round trip and lets Genie combine a
 cart edit and its preview in one transaction. An external MCP call has its
@@ -56,6 +56,16 @@ own database session.
 The MCP SDK publishes typed inputs and structured outputs. Genie also
 supports quantity changes, removal and swaps through the cart service.
 These edits are outside the nine public MCP tools.
+
+## Design trade-offs
+
+| Decision | Benefit | Cost or limitation |
+| --- | --- | --- |
+| Run REST, Genie and MCP in one FastAPI service | All entry points share the same ownership and checkout checks. Genie can update the cart and prepare a preview in one transaction. | A backend restart interrupts all three. In-process tests cannot detect a broken MCP transport, so the [direct MCP evaluator](evals/mcp_eval.py) also exercises HTTP. |
+| Use models for interpretation and Python for checkout | A model can interpret a follow-up like “make it two”. The service still checks the actual dish, price, cart version and approval. | A provider timeout can delay a reply. Local rules handle familiar requests but cover fewer phrasings. Unknown dish names can require clarification. |
+| Rank individual dishes after a batched menu read | One dish must satisfy the full budget, ETA and dietary constraints. Combining the cheapest price and fastest prep time from different dishes would give false matches. | The API reads and ranks more rows per request. This is practical for the supplied 3,000 dishes. A larger catalogue would benefit from pushing more filters into SQL. |
+| Persist orders and catch up on tracking reads | An order can progress after the service wakes up without a separate always-on worker. | A tracking read can lock the order and write several events at once. A viewer may see the status jump past intermediate stages. |
+| Estimate travel from straight-line distance | The demo can estimate delivery without a routing service or a precise address. | City-centre estimates can differ from a customer's actual journey. The estimate ignores traffic and the road network. |
 
 ## Identity and stored data
 
@@ -199,7 +209,14 @@ through `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`.
 Cancellation is allowed through `PREPARING`. Workers lock batches of up to
 50 due rows with `SKIP LOCKED` and append one event per transition. Outstanding
 orders survive restarts. The default interval is 30 seconds per stage.
-`ORDER_SIMULATOR_STEP_SECONDS=0` disables automatic advancement.
+With `ORDER_SIMULATOR_STEP_SECONDS=15`, four transitions take about a minute.
+
+[Tracking an order](backend/app/modules/orders/service.py) also locks the
+owned order and compares the time since placement with the configured
+interval. It records any missed transitions before returning the status.
+Setting `ORDER_SIMULATOR_STEP_SECONDS=0` stops the background worker. In
+that mode, tracking still advances the simulation at 15 seconds per stage.
+Delivered and cancelled orders stay in their terminal states.
 
 | Stream | What the client receives |
 | --- | --- |
@@ -228,8 +245,8 @@ signals a change.
 
 Run migrations before seeding. [The importer](backend/scripts/seed.py)
 validates by default and writes in one transaction with `--apply`.
-The backend needs a running ASGI process for simulation and long-lived
-streams. `GET /health` checks the app and `GET /health/db` checks database
+The background worker and live streams run while the ASGI process is
+active. `GET /health` checks the app and `GET /health/db` checks database
 connectivity. For separate web and API hosts, configure `NEXT_PUBLIC_API_URL`,
 allow the web origin in FastAPI and disable proxy buffering for SSE.
 Keep provider keys and database credentials on the server. The public
@@ -238,7 +255,7 @@ evaluation-token route is intended for the challenge environment.
 | Verification | Evidence and limits |
 | --- | --- |
 | [Offline ordering tests](backend/tests/unit/test_ordering_flow.py) | Exercise the supplied catalogue, cart edits, approvals and lifecycle in SQLite. PostgreSQL row-lock behaviour needs a PostgreSQL environment. |
-| [Backend stream tests](backend/tests/unit/test_genie_stream.py) and [client tests](frontend/tests/genie-stream.test.mjs) | Check early text, retries, split UTF-8 and disconnects with simulated streams. |
+| [Backend stream tests](backend/tests/unit/test_genie_stream.py), [client stream tests](frontend/tests/genie-stream.test.mjs) and [voice tests](frontend/tests/genie-voice.test.mjs) | Check early text, retries, split UTF-8, disconnects and microphone restarts with simulated events. |
 | [Direct MCP evaluation](evals/mcp_eval.py) | Exercises the HTTP transport with isolated users, tool discovery, access checks and actual simulated order placement. |
 | [Genie evaluation](evals/run_evals.py) | Runs the sample intents through authenticated chat, stopping before final purchase approval. The [saved report](evals/reports/report.md) records success, violations, tool calls, latency and estimated cost for that run. |
 

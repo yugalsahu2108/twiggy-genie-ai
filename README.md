@@ -1,22 +1,104 @@
-# Twiggy Genie - AccioJob AI Engineer Challenge
+# Twiggy Genie
 
-Deployment instructions are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
-MCP Inspector setup is in [docs/MCP_SETUP.md](docs/MCP_SETUP.md). The
-repository includes [render.yaml](render.yaml) and a production Docker image
-at [backend/Dockerfile](backend/Dockerfile).
+[Live demo](https://twiggy-genie-ai-one.vercel.app/) · [API docs](https://twiggy-genie-ai-pgax.onrender.com/docs) · [Architecture](ARCHITECTURE.md) · [Evaluation report](evals/reports/report.md)
+
+Twiggy Genie helps people find food, review a cart and track a simulated
+delivery through a web chat or an MCP client. The same FastAPI services
+check the menu, calculate the bill and verify approval for both paths.
+The catalogue contains 3,000 dishes at 120 restaurants across six cities.
+No money changes hands and no food is dispatched.
+
+## Test logins and a quick demo
+
+**Web reviewers.** Browse menus without signing in. For a private cart and
+Genie chat, [create a test account](https://twiggy-genie-ai-one.vercel.app/signup)
+with a name, an email you control and a new password of at least eight
+characters. Confirm the email if prompted, then [log in](https://twiggy-genie-ai-one.vercel.app/login)
+in the same tab. Each reviewer uses their own account. There is no shared password.
+
+1. Open **Profile**, choose Mumbai and a vegetarian diet, enter a sample delivery
+   address and save your preferences. A precise location is optional.
+2. Open **Ask Genie** and type “Order dosa from Mumbai under 300”. Check that
+   the suggested total includes tax and delivery. Availability depends on the
+   menu and saved restrictions.
+3. Say “Add option 1” if a match appears. Review the bill. Reply “no” to stop
+   or “yes” to place a simulated order. Ask “Status of my food?” to track it.
+
+**API and MCP reviewers.** [Generate a one-hour test token](#evaluation-account-and-mcp-connection)
+for a separate, isolated profile. This works without email signup. Use the token
+as a bearer credential for REST or MCP. The web login form uses email and password.
+
+The first API request after inactivity can take longer while Render wakes up.
+Check [API health](https://twiggy-genie-ai-pgax.onrender.com/health) and
+[database connectivity](https://twiggy-genie-ai-pgax.onrender.com/health/db) if menus stay empty.
+
+## Feature status
+
+| Area | Status | What to check |
+| --- | --- | --- |
+| Catalogue and profiles | Implemented | Search by city, cuisine, price, diet and ETA. Save delivery and allergy preferences. |
+| Genie chat | Implemented | Stream replies and view tool activity. Try English or Romanized Hinglish, then refine a search or edit the cart. |
+| Voice input and playback | Browser-dependent | Dictate on HTTPS or localhost. Review the displayed interpretation when Genie corrects a dish or city. |
+| Checkout and tracking | Simulated | Review the full bill, confirm twice above ₹2,000, track delivery or cancel through preparation. |
+| Remote MCP | Implemented | Connect with Streamable HTTP and a bearer token. See the [nine tools and REST routes](ARCHITECTURE.md#runtime-layout). |
+| Group orders | Implemented | Invite a second signed-in user to a shared draft. Only the host can merge it into checkout. |
+| Weather and meal suggestions | Implemented with fallback | When weather is unavailable, Genie can use the time of day in India. |
+
+## Local setup
+
+Use Python 3.12, Node.js 24 or newer with npm, Git and a development Supabase
+project with PostgreSQL and email/password authentication. These PowerShell
+commands start from a fresh clone. Skip the copy steps if you already have
+local configuration files.
+
+```powershell
+git clone https://github.com/yugalsahu2108/twiggy-genie-ai.git
+Set-Location twiggy-genie-ai
+python -m venv backend\.venv
+.\backend\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+Copy-Item backend\.env.example backend\.env
+Copy-Item frontend\.env.example frontend\.env.local
+```
+
+| File | Configuration |
+| --- | --- |
+| [backend/.env.example](backend/.env.example) → `backend/.env` | Fill `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD` from the Supabase connection settings. Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` for the same project. Use the session pooler for IPv4 if needed. |
+| Model settings in `backend/.env` | Set at least one of `GEMINI_API_KEY`, `GROQ_API_KEY` or `OPENROUTER_API_KEY` for model-backed chat. With no keys, local rules can still handle supported searches and ordering commands. |
+| [frontend/.env.example](frontend/.env.example) → `frontend/.env.local` | Set `NEXT_PUBLIC_API_URL=http://localhost:8000`. The browser appends each route. Keep the local frontend origin in the backend's `CORS_ORIGINS`. |
+
+Keep credentials in the backend environment. The frontend API origin is public.
+
+**Terminal 1** — From the repository root, migrate the development database,
+load the catalogue and start FastAPI. The seed command writes to the configured
+database only with `--apply`.
+
+```powershell
+Set-Location backend
+.\.venv\Scripts\python.exe -m alembic upgrade head
+.\.venv\Scripts\python.exe scripts\seed.py --apply
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
+```
+
+**Terminal 2** — From the repository root, start Next.js.
+
+```powershell
+Set-Location frontend
+npm ci
+npm run dev
+```
+
+Open [localhost:3000](http://localhost:3000) and check the
+[local database health endpoint](http://localhost:8000/health/db).
+For deployment, see [the deployment guide](docs/DEPLOYMENT.md).
+The live app uses Vercel for `frontend/` and Render for the API. Set
+`NEXT_PUBLIC_API_URL` to `https://twiggy-genie-ai-pgax.onrender.com` in Vercel
+and include `https://twiggy-genie-ai-one.vercel.app` in Render's `CORS_ORIGINS`.
 
 ## Evaluation account and MCP connection
 
-From the repository root, apply the migrations to the configured PostgreSQL
-database before starting or restarting the backend.
-
-```powershell
-Push-Location backend
-.\.venv\Scripts\python.exe -m alembic upgrade head
-Pop-Location
-```
-
-With the API running, create a fresh test account in PowerShell.
+With the local API running, create a test profile in PowerShell. To evaluate
+the hosted API, change `$api` to `https://twiggy-genie-ai-pgax.onrender.com`
+before creating the profile. Use the same host for the token and MCP calls.
 
 ```powershell
 $api = 'http://localhost:8000'
@@ -29,8 +111,9 @@ and `nonveg`. The JSON response contains `token`. The token expires after one
 hour. Keep it private. This public account creation endpoint is for the
 challenge environment. Restrict it outside the demo.
 
-In MCP Inspector select **Streamable HTTP**, enter `http://localhost:8000/mcp`
-and set the `Authorization` header to `Bearer <token>` using the value of
+In [MCP Inspector](docs/MCP_SETUP.md) select **Streamable HTTP**. Use
+`http://localhost:8000/mcp` locally or `https://twiggy-genie-ai-pgax.onrender.com/mcp`
+for the demo. Set the `Authorization` header to `Bearer <token>` using
 `$session.token`. Use the same header for authenticated commerce API calls.
 
 For a reproducible direct MCP check, start the API and run this from the
@@ -135,11 +218,12 @@ pin the six supported cities use their city centre. The `eta_basis` field
 identifies the estimate. MCP clients can provide paired `latitude` and
 `longitude` and a `max_eta` in minutes to both search and preview.
 
-With the API running, the simulator advances outstanding orders through
+The simulator advances outstanding orders through
 `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`.
-By default each stage lasts about 30 seconds. Set
-`ORDER_SIMULATOR_STEP_SECONDS=0` to disable automatic advancement.
-Restart the API after changing this setting.
+The default interval is 30 seconds. Set `ORDER_SIMULATOR_STEP_SECONDS=15`
+for a roughly one-minute demo. Zero disables the background worker. Tracking
+still catches up using elapsed time and a 15-second interval in that mode.
+Restart the API after changing the setting.
 
 Try “order dosa in Mumbai without peanuts”, select a recommendation, then
 say “make it two” or “swap the dosa for something less spicy”. Check the
@@ -156,8 +240,27 @@ ordering flows, with model providers disabled for those tests.
 Set-Location backend
 .\.venv\Scripts\python.exe -m unittest discover -s tests
 Set-Location ..
-node --test frontend/tests/genie-stream.test.mjs
+node --test frontend/tests/*.test.mjs
 ```
+
+## AI usage log
+
+During development I used ChatGPT and Codex for implementation, debugging,
+test design and deployment guidance. These examples show where the assistance
+affected the code and how the changes were checked.
+
+| Development task | AI assistance | Verification |
+| --- | --- | --- |
+| Search and budgets (`911b570`) | Traced why “from Mumbai under 300” became a restaurant name and separated price and time limits from name matching. | [Ordering tests](backend/tests/unit/test_ordering_flow.py) check named restaurants, city searches and the final bill through confirmation. |
+| Tracking (`63fcada`) | Distinguished a single recent order from an order history request and matched dish follow-ups against the user's orders. | Tested a streamed follow-up where Masala Dosa and Mysore Masala Dosa refer to different orders. |
+| Dictation and spelling (`85ac205`) | Added corrections for split names and transposed letters and fixed transcript handling when speech recognition restarts. | [Voice tests](frontend/tests/genie-voice.test.mjs) simulate interim results, restarts, length limits and lost microphone access. These tests do not measure real microphone accuracy. |
+| Deployment | Helped configure the Docker backend, frontend API origin and cross-origin requests. | Checked the hosted health endpoints, signed-out catalogue and a live Mumbai search. |
+| Documentation | Helped draft the reviewer walkthrough, environment template and architecture trade-offs. | Checked local links, the frontend API variable and catalogue counts. |
+
+At runtime, [Genie's planner](backend/app/modules/genie/ai.py) tries configured
+providers in the order Gemini, Groq, OpenRouter. Model output proposes a
+search or action. The server checks ownership, dish eligibility, totals and
+confirmation before placing an order.
 
 ## M6 Genie evaluations
 
